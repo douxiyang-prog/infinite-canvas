@@ -2,6 +2,7 @@ import axios, { type AxiosRequestConfig } from "axios";
 
 import i18n from "@/i18n";
 import { buildApiUrl, withLocalProxy, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
+import { isImageCopyrightPolicyError } from "./image-policy-error";
 
 type RequestOptions = { signal?: AbortSignal };
 
@@ -176,6 +177,8 @@ export async function runModelPlugin<T = unknown>(args: RunPluginArgs): Promise<
     } catch (error) {
         if (error instanceof DOMException && error.name === "AbortError") throw error;
         if (axios.isCancel(error)) throw error;
+        const responseData = axios.isAxiosError(error) ? error.response?.data : error;
+        if (isImageCopyrightPolicyError(responseData)) throw new Error(i18n.t("apiErrors.imageCopyrightRestricted"));
         throw new Error(i18n.t("modelPlugin.executionFailed", { message: pluginErrorMessage(error) }));
     }
 }

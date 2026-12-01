@@ -9,6 +9,7 @@ import { buildImageReferencePromptText } from "@/lib/image-reference-prompt";
 import { imageToDataUrl } from "@/services/image-storage";
 import { imageSizePresets, inferMediaScale, isSmartImageSize, matchSourceImageSize, SMART_IMAGE_MAX_PIXELS, SMART_IMAGE_MAX_RATIO } from "@/lib/media-size";
 import type { ReferenceImage } from "@/types/image";
+import { isImageCopyrightPolicyError } from "./image-policy-error";
 
 const apiText = (key: string, options?: Record<string, unknown>) => i18n.t(`apiErrors.${key}`, options);
 
@@ -299,6 +300,7 @@ function readAxiosError(error: unknown, fallback: string) {
         if (error.code === "ECONNABORTED" || error.code === "ETIMEDOUT") return apiText("imageTimeout");
         if (!error.response && error.code === "ERR_NETWORK") return apiText("requestFailed");
         const responseData = error.response?.data;
+        if (isImageCopyrightPolicyError(responseData)) return apiText("imageCopyrightRestricted");
         // Prefer the API error from the response body.
         const apiMsg = readApiErrorMessage(responseData);
         if (apiMsg) return apiMsg;
