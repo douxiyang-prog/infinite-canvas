@@ -5,7 +5,7 @@ import { Group, Video } from "lucide-react";
 import { saveAs } from "file-saver";
 import { useTranslation } from "react-i18next";
 
-import { requestEdit, requestGeneration, requestImageQuestion } from "@/services/api/image";
+import { requestEdit, requestGeneration, requestImageQuestion, requestLayerDecomposition } from "@/services/api/image";
 import { requestAudioGeneration, storeGeneratedAudio } from "@/services/api/audio";
 import { createTeamProjectAsset } from "@/services/api/team-project-assets";
 import { createVideoGenerationTask, isVideoTaskFailed, storeGeneratedVideo, waitForVideoGenerationTask } from "@/services/api/video";
@@ -35,6 +35,7 @@ import { CanvasNodeRelightDialog } from "@/components/canvas/canvas-node-relight
 import { CanvasNodeCropDialog, type CanvasImageCropRect } from "@/components/canvas/canvas-node-crop-dialog";
 import { CanvasNodeMaskEditDialog, type CanvasImageMaskEditPayload } from "@/components/canvas/canvas-node-mask-edit-dialog";
 import { CanvasNodeSplitDialog, type CanvasImageSplitParams } from "@/components/canvas/canvas-node-split-dialog";
+import { CanvasNodeLayerDecompositionDialog, type CanvasLayerDecompositionPayload } from "@/components/canvas/canvas-node-layer-decomposition-dialog";
 import { CanvasNodeUpscaleDialog, type CanvasImageUpscaleParams } from "@/components/canvas/canvas-node-upscale-dialog";
 import { buildNodeGenerationContext, buildNodeGenerationInputs, buildNodeResponseMessages, hydrateNodeGenerationContext, type NodeGenerationInput } from "@/components/canvas/canvas-node-generation";
 import { CanvasNodeHoverToolbar, CanvasNodeInfoModal } from "@/components/canvas/canvas-node-hover-toolbar";
@@ -55,6 +56,8 @@ import { buildNodeMentionReferences, getGroupResourceNodes, isCanvasReferenceNod
 import { exportCanvasProjects, exportSelectedCanvasContent } from "@/lib/canvas/canvas-export";
 import { mergeCanvasArchiveIntoCanvas } from "@/lib/canvas/canvas-import";
 import { appendLensComboPrompt } from "@/lib/canvas/canvas-lens-combo";
+import { getLayerDecompositionLimit } from "@/lib/canvas/canvas-layer-decomposition";
+import { subtractLayersFromBase } from "@/lib/canvas/canvas-layer-composite";
 import { applyNodeConfigPatch, audioMetadata, buildAudioGenerationMetadata, buildImageGenerationMetadata, createCanvasNode, imageMetadata, videoMetadata } from "@/lib/canvas/canvas-node-factory";
 import {
     applyGroupSelection,
@@ -283,6 +286,7 @@ function InfiniteCanvasPage() {
     const [cropNodeId, setCropNodeId] = useState<string | null>(null);
     const [maskEditNodeId, setMaskEditNodeId] = useState<string | null>(null);
     const [splitNodeId, setSplitNodeId] = useState<string | null>(null);
+    const [layerDecompositionNodeId, setLayerDecompositionNodeId] = useState<string | null>(null);
     const [upscaleNodeId, setUpscaleNodeId] = useState<string | null>(null);
     const [superResolveNodeId, setSuperResolveNodeId] = useState<string | null>(null);
     const [angleNodeId, setAngleNodeId] = useState<string | null>(null);
@@ -846,6 +850,7 @@ function InfiniteCanvasPage() {
     const cropNode = cropNodeId ? nodeById.get(cropNodeId) || null : null;
     const maskEditNode = maskEditNodeId ? nodeById.get(maskEditNodeId) || null : null;
     const splitNode = splitNodeId ? nodeById.get(splitNodeId) || null : null;
+    const layerDecompositionNode = layerDecompositionNodeId ? nodeById.get(layerDecompositionNodeId) || null : null;
     const upscaleNode = upscaleNodeId ? nodeById.get(upscaleNodeId) || null : null;
     const superResolveNode = superResolveNodeId ? nodeById.get(superResolveNodeId) || null : null;
     const angleNode = angleNodeId ? nodeById.get(angleNodeId) || null : null;
@@ -1319,10 +1324,7 @@ function InfiniteCanvasPage() {
     const createAndOpenProject = useCallback(() => {
         const state = useCanvasStore.getState();
         const current = state.projects.find((item) => item.id === projectId);
-        const teamProject =
-            current?.scope === "project" && current.teamProjectId
-                ? { id: current.teamProjectId, title: current.teamProjectTitle || t("canvas.title") }
-                : undefined;
+        const teamProject = current?.scope === "project" && current.teamProjectId ? { id: current.teamProjectId, title: current.teamProjectTitle || t("canvas.title") } : undefined;
         const id = createProject(t("canvas.defaultTitle", { count: state.projects.length + 1 }), teamProject);
         navigate(`/canvas/${id}${teamProject ? `?teamProjectId=${encodeURIComponent(teamProject.id)}` : ""}`);
     }, [createProject, navigate, t]);
@@ -1962,36 +1964,43 @@ function InfiniteCanvasPage() {
         saveAs(image.content, `canvas-image-${node.id}-${image.id}.${imageExtension(image.content)}`);
     }, []);
 
-    const pushImageNodeToAgent = useCallback(async (nodeId: string) => {
-        setContextMenu(null);
-        const node = nodesRef.current.find((item) => item.id === nodeId);
-        if (node?.type !== CanvasNodeType.Image || (!node.metadata?.content && !node.metadata?.storageKey)) {
-            message.error(t("canvas.pushImageToAgentFailed"));
-            return;
-        }
-        const hide = message.loading(t("canvas.pushingImageToAgent"), 0);
-        try {
-            const dataUrl = await imageToDataUrl({ dataUrl: node.metadata.content, storageKey: node.metadata.storageKey });
-            const extension = imageExtension(dataUrl);
-            const title = (node.title || t("canvas.nodeTypes.image")).replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, " ").trim().slice(0, 80);
-            const file = dataUrlToFile({
-                id: node.id,
-                name: `${title || "agent-image"}.${extension}`,
-                type: dataUrl.match(/^data:([^;]+)/)?.[1] || node.metadata.mimeType || `image/${extension}`,
-                dataUrl,
-            });
-            const agent = useAgentStore.getState();
-            agent.queueAgentFiles([file]);
-            agent.setAgentState({ activeTab: "chat" });
-            openAgentPanel();
-            message.success(t("canvas.pushedImageToAgent"));
-        } catch (error) {
-            console.error(error);
-            message.error(t("canvas.pushImageToAgentFailed"));
-        } finally {
-            hide();
-        }
-    }, [message, openAgentPanel, t]);
+    const pushImageNodeToAgent = useCallback(
+        async (nodeId: string) => {
+            setContextMenu(null);
+            const node = nodesRef.current.find((item) => item.id === nodeId);
+            if (node?.type !== CanvasNodeType.Image || (!node.metadata?.content && !node.metadata?.storageKey)) {
+                message.error(t("canvas.pushImageToAgentFailed"));
+                return;
+            }
+            const hide = message.loading(t("canvas.pushingImageToAgent"), 0);
+            try {
+                const dataUrl = await imageToDataUrl({ dataUrl: node.metadata.content, storageKey: node.metadata.storageKey });
+                const extension = imageExtension(dataUrl);
+                const title = (node.title || t("canvas.nodeTypes.image"))
+                    .replace(/[\\/:*?"<>|]+/g, "-")
+                    .replace(/\s+/g, " ")
+                    .trim()
+                    .slice(0, 80);
+                const file = dataUrlToFile({
+                    id: node.id,
+                    name: `${title || "agent-image"}.${extension}`,
+                    type: dataUrl.match(/^data:([^;]+)/)?.[1] || node.metadata.mimeType || `image/${extension}`,
+                    dataUrl,
+                });
+                const agent = useAgentStore.getState();
+                agent.queueAgentFiles([file]);
+                agent.setAgentState({ activeTab: "chat" });
+                openAgentPanel();
+                message.success(t("canvas.pushedImageToAgent"));
+            } catch (error) {
+                console.error(error);
+                message.error(t("canvas.pushImageToAgentFailed"));
+            } finally {
+                hide();
+            }
+        },
+        [message, openAgentPanel, t],
+    );
 
     const captureVideoNodeFrame = useCallback(
         async (nodeId: string, position: VideoFramePosition) => {
@@ -2200,6 +2209,104 @@ function InfiniteCanvasPage() {
         [message, t],
     );
 
+    const generateLayerDecomposition = useCallback(
+        async (node: CanvasNodeData, payload: CanvasLayerDecompositionPayload) => {
+            if (!node.metadata?.content) return;
+            const { prompt, maxImages, annotationDataUrl, subtractFromBase } = payload;
+            const generationConfig = { ...buildGenerationConfig(effectiveConfig, node, "image"), count: "1" };
+            const limit = getLayerDecompositionLimit(generationConfig.model);
+            if (!limit) {
+                message.warning(t("canvas.projectPage.layerSplitUnsupported"));
+                return;
+            }
+            if (!isAiConfigReady(generationConfig, generationConfig.model)) {
+                openConfigDialog(true);
+                return;
+            }
+
+            setLayerDecompositionNodeId(null);
+            setRunningNodeId(node.id);
+            const controller = startGenerationRequest(node.id, node.id, node.id);
+            const source: ReferenceImage = {
+                id: node.id,
+                name: `${node.title || node.id}.png`,
+                type: node.metadata.mimeType || "image/png",
+                dataUrl: annotationDataUrl || node.metadata.content,
+                storageKey: annotationDataUrl ? undefined : node.metadata.storageKey,
+            };
+            try {
+                const outputs = await requestLayerDecomposition(generationConfig, prompt, source, Math.min(maxImages, limit), { signal: controller.signal });
+                const limitedOutputs = outputs.slice(0, limit);
+                const finalOutputs =
+                    subtractFromBase && limitedOutputs.length > 1
+                        ? [
+                              {
+                                  ...limitedOutputs[0],
+                                  dataUrl: await subtractLayersFromBase(
+                                      limitedOutputs[0].dataUrl,
+                                      limitedOutputs.slice(1).map((image) => image.dataUrl),
+                                  ),
+                              },
+                              ...limitedOutputs.slice(1),
+                          ]
+                        : limitedOutputs;
+                const uploadedImages = await Promise.all(finalOutputs.map((image) => uploadImage(image.dataUrl, { signal: controller.signal, area: "output" })));
+                if (!uploadedImages.length) throw new Error(t("canvas.projectPage.generationFailed"));
+
+                const group = createCanvasNode(CanvasNodeType.Group, { x: 0, y: 0 });
+                const columns = Math.min(4, Math.max(1, Math.ceil(Math.sqrt(uploadedImages.length))));
+                const gap = 24;
+                const startX = node.position.x + node.width + 96;
+                const startY = node.position.y + 52;
+                const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, uploadedImages.length, [source]);
+                let rowBottom = startY;
+                const childNodes = uploadedImages.map((image, index) => {
+                    const row = Math.floor(index / columns);
+                    const column = index % columns;
+                    const fitted = fitNodeSize(image.width, image.height, 240, 240);
+                    const position = {
+                        x: startX + column * (fitted.width + gap),
+                        y: startY + row * (fitted.height + gap),
+                    };
+                    rowBottom = Math.max(rowBottom, position.y + fitted.height);
+                    return {
+                        id: nanoid(),
+                        type: CanvasNodeType.Image,
+                        title: t(index === 0 ? "canvas.projectPage.layerBaseTitle" : "canvas.projectPage.layerTitle", { index }),
+                        position,
+                        ...fitted,
+                        metadata: {
+                            ...imageMetadata(image),
+                            ...generationMetadata,
+                            prompt,
+                            groupId: group.id,
+                        },
+                    } satisfies CanvasNodeData;
+                });
+                const columnWidth = Math.max(...childNodes.map((child) => child.width));
+                const groupNode: CanvasNodeData = {
+                    ...group,
+                    title: t("canvas.projectPage.layerSplitTitle", { name: node.title || t("assets.kinds.image") }),
+                    position: { x: startX - 24, y: node.position.y },
+                    width: Math.max(1, columns) * (columnWidth + gap) - gap + 48,
+                    height: rowBottom - node.position.y + 24,
+                };
+                setNodes((prev) => [...prev, groupNode, ...childNodes]);
+                setConnections((prev) => [...prev, ...childNodes.map((child) => ({ id: nanoid(), fromNodeId: node.id, toNodeId: child.id }))]);
+                setSelectedNodeIds(new Set([groupNode.id]));
+                setSelectedConnectionId(null);
+                setDialogNodeId(null);
+                message.success(t("canvas.projectPage.layerSplitSuccess", { layers: Math.max(0, childNodes.length - 1), count: childNodes.length }));
+            } catch (error) {
+                if (!isGenerationCanceled(error)) message.error(error instanceof Error ? error.message : t("canvas.projectPage.generationFailed"));
+            } finally {
+                finishGenerationRequest(node.id, controller);
+                setRunningNodeId(null);
+            }
+        },
+        [effectiveConfig, finishGenerationRequest, isAiConfigReady, message, openConfigDialog, startGenerationRequest, t],
+    );
+
     const maskEditImageNode = useCallback(
         async (node: CanvasNodeData, payload: CanvasImageMaskEditPayload) => {
             if (!node.metadata?.content) return;
@@ -2317,7 +2424,17 @@ function InfiniteCanvasPage() {
                     position: { x: node.position.x + node.width + 96, y: node.position.y },
                     width: imageConfig.width,
                     height: imageConfig.height,
-                    metadata: { prompt, status: NODE_STATUS_LOADING, lensCombo: node.metadata?.lensCombo, lensPrompt: node.metadata?.lensPrompt, lensPresetId: node.metadata?.lensPresetId, relight: node.metadata?.relight, relightPrompt: node.metadata?.relightPrompt, lightingPresetId: node.metadata?.lightingPresetId, ...generationMetadata },
+                    metadata: {
+                        prompt,
+                        status: NODE_STATUS_LOADING,
+                        lensCombo: node.metadata?.lensCombo,
+                        lensPrompt: node.metadata?.lensPrompt,
+                        lensPresetId: node.metadata?.lensPresetId,
+                        relight: node.metadata?.relight,
+                        relightPrompt: node.metadata?.relightPrompt,
+                        lightingPresetId: node.metadata?.lightingPresetId,
+                        ...generationMetadata,
+                    },
                 },
             ]);
             setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }]);
@@ -2330,7 +2447,29 @@ function InfiniteCanvasPage() {
                 }).then((items) => items[0]);
                 const uploaded = await uploadImage(image.dataUrl, { signal: controller.signal, area: "output" });
                 const size = fitNodeSize(uploaded.width, uploaded.height, imageConfig.width, imageConfig.height);
-                setNodes((prev) => prev.map((item) => (item.id === childId ? { ...item, width: size.width, height: size.height, metadata: { ...item.metadata, ...imageMetadata(uploaded), prompt, lensCombo: node.metadata?.lensCombo, lensPrompt: node.metadata?.lensPrompt, lensPresetId: node.metadata?.lensPresetId, relight: node.metadata?.relight, relightPrompt: node.metadata?.relightPrompt, lightingPresetId: node.metadata?.lightingPresetId, ...generationMetadata } } : item)));
+                setNodes((prev) =>
+                    prev.map((item) =>
+                        item.id === childId
+                            ? {
+                                  ...item,
+                                  width: size.width,
+                                  height: size.height,
+                                  metadata: {
+                                      ...item.metadata,
+                                      ...imageMetadata(uploaded),
+                                      prompt,
+                                      lensCombo: node.metadata?.lensCombo,
+                                      lensPrompt: node.metadata?.lensPrompt,
+                                      lensPresetId: node.metadata?.lensPresetId,
+                                      relight: node.metadata?.relight,
+                                      relightPrompt: node.metadata?.relightPrompt,
+                                      lightingPresetId: node.metadata?.lightingPresetId,
+                                      ...generationMetadata,
+                                  },
+                              }
+                            : item,
+                    ),
+                );
             } catch (error) {
                 if (isGenerationCanceled(error)) return;
                 const errorDetails = error instanceof Error ? error.message : t("canvas.projectPage.generationFailed");
@@ -2380,7 +2519,13 @@ function InfiniteCanvasPage() {
                 const image = await requestEdit(generationConfig, requestPrompt, sourceReference, { signal: controller.signal }).then((items) => items[0]);
                 const uploaded = await uploadImage(image.dataUrl, { signal: controller.signal, area: "output" });
                 const size = fitNodeSize(uploaded.width, uploaded.height, imageConfig.width, imageConfig.height);
-                setNodes((prev) => prev.map((item) => (item.id === childId ? { ...item, width: size.width, height: size.height, metadata: { ...item.metadata, ...imageMetadata(uploaded), prompt, relight: { ...params }, lensCombo: node.metadata?.lensCombo, ...generationMetadata } } : item)));
+                setNodes((prev) =>
+                    prev.map((item) =>
+                        item.id === childId
+                            ? { ...item, width: size.width, height: size.height, metadata: { ...item.metadata, ...imageMetadata(uploaded), prompt, relight: { ...params }, lensCombo: node.metadata?.lensCombo, ...generationMetadata } }
+                            : item,
+                    ),
+                );
             } catch (error) {
                 if (isGenerationCanceled(error)) return;
                 const errorDetails = error instanceof Error ? error.message : t("canvas.projectPage.generationFailed");
@@ -2633,7 +2778,11 @@ function InfiniteCanvasPage() {
                 const controller = startGenerationRequest(nodeId, nodeId, nodeId);
                 setNodes((prev) => prev.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, prompt: scene, status: NODE_STATUS_LOADING, errorDetails: undefined } } : node)));
                 try {
-                    const fullPrompt = appendRelightPrompt(appendLensComboPrompt((builtinPanel.promptPrefix || "") + scene, sourceNode.metadata?.lensCombo, sourceNode.metadata?.lensPrompt), sourceNode.metadata?.relight, sourceNode.metadata?.relightPrompt);
+                    const fullPrompt = appendRelightPrompt(
+                        appendLensComboPrompt((builtinPanel.promptPrefix || "") + scene, sourceNode.metadata?.lensCombo, sourceNode.metadata?.lensPrompt),
+                        sourceNode.metadata?.relight,
+                        sourceNode.metadata?.relightPrompt,
+                    );
                     const context = await hydrateNodeGenerationContext(buildNodeGenerationContext(nodeId, nodesRef.current, connectionsRef.current, fullPrompt));
                     const refs = context.referenceImages;
                     const image = refs.length
@@ -3145,7 +3294,11 @@ function InfiniteCanvasPage() {
             }
             const requestPrompt =
                 node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video
-                    ? appendRelightPrompt(appendLensComboPrompt(prompt, node.metadata?.lensCombo || sourceNode.metadata?.lensCombo, node.metadata?.lensPrompt || sourceNode.metadata?.lensPrompt), node.metadata?.relight || sourceNode.metadata?.relight, node.metadata?.relightPrompt || sourceNode.metadata?.relightPrompt)
+                    ? appendRelightPrompt(
+                          appendLensComboPrompt(prompt, node.metadata?.lensCombo || sourceNode.metadata?.lensCombo, node.metadata?.lensPrompt || sourceNode.metadata?.lensPrompt),
+                          node.metadata?.relight || sourceNode.metadata?.relight,
+                          node.metadata?.relightPrompt || sourceNode.metadata?.relightPrompt,
+                      )
                     : prompt;
             const generationType = savedImageMetadata?.generationType;
             const useReferenceImages = generationType ? generationType === "edit" : Boolean(context?.referenceImages.length);
@@ -3768,6 +3921,13 @@ function InfiniteCanvasPage() {
                     onCrop={(node) => setCropNodeId(node.id)}
                     onRelight={(node) => setRelightNodeId(node.id)}
                     onSplit={(node) => setSplitNodeId(node.id)}
+                    onLayerDecomposition={(node) => {
+                        if (!getLayerDecompositionLimit(buildGenerationConfig(effectiveConfig, node, "image").model)) {
+                            message.warning(t("canvas.projectPage.layerSplitUnsupported"));
+                            return;
+                        }
+                        setLayerDecompositionNodeId(node.id);
+                    }}
                     onUpscale={(node) => setUpscaleNodeId(node.id)}
                     onSuperResolve={(node) => setSuperResolveNodeId(node.id)}
                     onAngle={(node) => setAngleNodeId(node.id)}
@@ -3780,7 +3940,16 @@ function InfiniteCanvasPage() {
                 />
 
                 {hasMultipleSelectedNodes && !selectionBox ? (
-                    <CanvasSelectionToolbar nodes={selectedNodes} viewport={viewport} showToolbar={!isNodeDragging && !isNodeResizing} canGroup={canGroupSelection} canUngroup={canUngroupSelection} onGroup={groupSelection} onUngroup={ungroupSelection} onExport={exportSelectedContent} />
+                    <CanvasSelectionToolbar
+                        nodes={selectedNodes}
+                        viewport={viewport}
+                        showToolbar={!isNodeDragging && !isNodeResizing}
+                        canGroup={canGroupSelection}
+                        canUngroup={canUngroupSelection}
+                        onGroup={groupSelection}
+                        onUngroup={ungroupSelection}
+                        onExport={exportSelectedContent}
+                    />
                 ) : null}
 
                 <CanvasToolbar
@@ -3867,6 +4036,18 @@ function InfiniteCanvasPage() {
                 ) : null}
 
                 {splitNode?.metadata?.content ? <CanvasNodeSplitDialog dataUrl={splitNode.metadata.content} open={Boolean(splitNode)} onClose={() => setSplitNodeId(null)} onConfirm={(params) => void splitImageNode(splitNode!, params)} /> : null}
+                {layerDecompositionNode?.metadata?.content ? (
+                    <CanvasNodeLayerDecompositionDialog
+                        dataUrl={layerDecompositionNode.metadata.content}
+                        open={Boolean(layerDecompositionNode)}
+                        config={buildGenerationConfig(effectiveConfig, layerDecompositionNode, "image")}
+                        maxImages={getLayerDecompositionLimit(buildGenerationConfig(effectiveConfig, layerDecompositionNode, "image").model) || 17}
+                        onClose={() => setLayerDecompositionNodeId(null)}
+                        onModelChange={(model) => setNodes((prev) => prev.map((node) => (node.id === layerDecompositionNode.id ? { ...node, metadata: { ...node.metadata, model } } : node)))}
+                        onMissingConfig={() => openConfigDialog(true)}
+                        onConfirm={(payload) => void generateLayerDecomposition(layerDecompositionNode, payload)}
+                    />
+                ) : null}
 
                 {upscaleNode?.metadata?.content ? (
                     <CanvasNodeUpscaleDialog dataUrl={upscaleNode.metadata.content} open={Boolean(upscaleNode)} onClose={() => setUpscaleNodeId(null)} onConfirm={(params) => void upscaleImageNode(upscaleNode!, params)} />

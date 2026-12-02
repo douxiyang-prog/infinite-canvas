@@ -32,6 +32,7 @@ export function ConfigPromptPresets() {
                     options={[
                         { value: "lens", label: "镜头预设" },
                         { value: "lighting", label: "光照预设" },
+                        { value: "layerSplit", label: "图层拆分预设" },
                     ]}
                 />
                 <span className="text-xs text-stone-500">预设提示词仅在生成时内部应用，不写入节点提示词。</span>

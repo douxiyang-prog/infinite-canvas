@@ -13,9 +13,10 @@ type NewApiGenerationCostProps = {
     count: number;
     hasVideoReference?: boolean;
     referenceImageCount?: number;
+    layerDecomposition?: boolean;
 };
 
-export function NewApiGenerationCost({ config, mode, count, hasVideoReference = false, referenceImageCount = 0 }: NewApiGenerationCostProps) {
+export function NewApiGenerationCost({ config, mode, count, hasVideoReference = false, referenceImageCount = 0, layerDecomposition = false }: NewApiGenerationCostProps) {
     const { t, i18n } = useTranslation();
     const channel = resolveModelChannel(config, config.model);
     const [estimate, setEstimate] = useState<GenerationCostEstimate | null>(null);
@@ -31,7 +32,7 @@ export function NewApiGenerationCost({ config, mode, count, hasVideoReference = 
         let disposed = false;
         const controller = new AbortController();
         setLoading(true);
-        void fetchGenerationCost({ config: { ...config, baseUrl: channel.baseUrl, apiKey: channel.apiKey }, mode, count, hasVideoReference, referenceImageCount, signal: controller.signal })
+        void fetchGenerationCost({ config: { ...config, baseUrl: channel.baseUrl, apiKey: channel.apiKey }, mode, count, hasVideoReference, referenceImageCount, layerDecomposition, signal: controller.signal })
             .then((nextEstimate) => {
                 if (disposed) return;
                 setEstimate(nextEstimate);
@@ -47,7 +48,7 @@ export function NewApiGenerationCost({ config, mode, count, hasVideoReference = 
             disposed = true;
             controller.abort();
         };
-    }, [channel.apiKey, channel.baseUrl, config.model, config.size, config.videoDurationMode, config.videoGenerateAudio, config.videoSeconds, config.vquality, count, hasVideoReference, mode, referenceImageCount]);
+    }, [channel.apiKey, channel.baseUrl, config.model, config.size, config.videoDurationMode, config.videoGenerateAudio, config.videoSeconds, config.vquality, count, hasVideoReference, layerDecomposition, mode, referenceImageCount]);
 
     if (mode !== "image" && mode !== "video") return null;
 

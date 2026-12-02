@@ -5,7 +5,7 @@ import { buildLensComboPrompt } from "@/lib/canvas/canvas-lens-combo";
 import { buildRelightPrompt } from "@/lib/canvas/canvas-generation-helpers";
 import type { CanvasImageRelightParams, CanvasLensCombo } from "@/types/canvas";
 
-export type PromptPresetCategory = "lens" | "lighting";
+export type PromptPresetCategory = "lens" | "lighting" | "layerSplit";
 
 type PromptPresetBase = {
     id: string;
@@ -26,7 +26,20 @@ export type LightingPromptPreset = PromptPresetBase & {
     params: CanvasImageRelightParams;
 };
 
-export type PromptPreset = LensPromptPreset | LightingPromptPreset;
+export type LayerSplitPresetParams = {
+    model: string;
+    prompt: string;
+    maxImages: number;
+    regions?: Array<{ color: string; label: string }>;
+    subtractFromBase?: boolean;
+};
+
+export type LayerSplitPromptPreset = PromptPresetBase & {
+    category: "layerSplit";
+    params: LayerSplitPresetParams;
+};
+
+export type PromptPreset = LensPromptPreset | LightingPromptPreset | LayerSplitPromptPreset;
 
 const lightingDefaults: Array<{ id: string; name: string; params: CanvasImageRelightParams }> = [
     { id: "lighting-morning", name: "晨光", params: { lightX: 0.65, lightY: 0.14, lightZ: 0.75, brightness: 58, temperature: 4300, softness: 55, rimLight: false } },
@@ -62,6 +75,25 @@ export const DEFAULT_PROMPT_PRESETS: PromptPreset[] = [
 ];
 
 export function createPromptPreset(preset?: Partial<PromptPreset>): PromptPreset {
+    if (preset?.category === "layerSplit") {
+        const source = (preset.params || {}) as Partial<LayerSplitPresetParams>;
+        const params: LayerSplitPresetParams = {
+            model: source.model?.trim() || "",
+            prompt: source.prompt?.trim() || preset.prompt?.trim() || "",
+            maxImages: Math.max(2, Math.min(100, Math.floor(Number(source.maxImages) || 8))),
+            ...(Array.isArray(source.regions) ? { regions: source.regions.map((region) => ({ color: String(region.color || ""), label: String(region.label || "").trim() })).filter((region) => region.color) } : {}),
+            subtractFromBase: source.subtractFromBase !== false,
+        };
+        return {
+            id: preset.id || nanoid(),
+            name: preset.name?.trim() || "自定义图层拆分",
+            category: "layerSplit",
+            enabled: preset.enabled ?? true,
+            builtIn: preset.builtIn ?? false,
+            params,
+            prompt: params.prompt,
+        };
+    }
     if (preset?.category === "lighting") {
         const params = (preset.params || lightingDefaults[0].params) as CanvasImageRelightParams;
         return { id: preset.id || nanoid(), name: preset.name?.trim() || "自定义光照", category: "lighting", enabled: preset.enabled ?? true, builtIn: preset.builtIn ?? false, params, prompt: preset.prompt?.trim() || buildRelightPrompt(params) };
@@ -74,6 +106,10 @@ export function promptPresetSummary(preset: PromptPreset) {
     if (preset.category === "lighting") {
         const p = preset.params;
         return `${Math.round(p.brightness)}% · ${Math.round(p.temperature)}K · ${Math.round(p.softness)}%`;
+    }
+    if (preset.category === "layerSplit") {
+        const model = preset.params.model.split("::").at(-1) || "Auto";
+        return `${model} · ${preset.params.maxImages}`;
     }
     return `${preset.params.focalLengthMm}mm · T${preset.params.aperture}`;
 }

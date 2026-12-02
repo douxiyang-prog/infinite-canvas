@@ -33,10 +33,11 @@ type GenerationCostRequest = {
     count: number;
     hasVideoReference?: boolean;
     referenceImageCount?: number;
+    layerDecomposition?: boolean;
     signal: AbortSignal;
 };
 
-export async function fetchGenerationCost({ config, mode, count, hasVideoReference = false, referenceImageCount = 0, signal }: GenerationCostRequest): Promise<GenerationCostEstimate | null> {
+export async function fetchGenerationCost({ config, mode, count, hasVideoReference = false, referenceImageCount = 0, layerDecomposition = false, signal }: GenerationCostRequest): Promise<GenerationCostEstimate | null> {
     const channelBaseUrl = config.baseUrl.trim();
     if (!channelBaseUrl || !config.apiKey.trim()) return null;
 
@@ -52,7 +53,7 @@ export async function fetchGenerationCost({ config, mode, count, hasVideoReferen
 
     const imageCount = Math.max(1, Math.floor(count));
     const videoUsage = mode === "video" ? buildVideoBillingUsage(config, hasVideoReference) : undefined;
-    const usage: Record<string, unknown> = videoUsage || imageBillingUsage(config, imageCount, referenceImageCount);
+    const usage: Record<string, unknown> = videoUsage || imageBillingUsage(config, imageCount, referenceImageCount, layerDecomposition);
     const pluginPricing = pluginPricingEstimate(modelPricing, usage, videoUsage);
     const expressions = pricingExpressions(modelPricing);
     let totalUsd = pluginPricing?.totalUsd;
@@ -99,7 +100,7 @@ function pluginPricingEstimate(pricing: ModelPricing, usage: Record<string, unkn
     return null;
 }
 
-function imageBillingUsage(config: AiConfig, count: number, referenceImageCount: number) {
+function imageBillingUsage(config: AiConfig, count: number, referenceImageCount: number, layerDecomposition: boolean) {
     const scale = inferMediaScale(config.size);
     const ratio = inferMediaRatio(config.size);
     const dimensions = readMediaDimensions(config.size, scale === "auto" ? "1k" : scale, ratio === "auto" ? "1:1" : ratio);
@@ -111,7 +112,7 @@ function imageBillingUsage(config: AiConfig, count: number, referenceImageCount:
         images_up_to_1_5k: aboveTier ? 0 : count,
         images_above_1_5k: aboveTier ? count : 0,
         input_images: Math.max(0, Math.floor(referenceImageCount)),
-        layer_decomposition: false,
+        layer_decomposition: layerDecomposition,
     };
 }
 
