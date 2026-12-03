@@ -105,12 +105,18 @@ function imageBillingUsage(config: AiConfig, count: number, referenceImageCount:
     const ratio = inferMediaRatio(config.size);
     const dimensions = readMediaDimensions(config.size, scale === "auto" ? "1k" : scale, ratio === "auto" ? "1:1" : ratio);
     const pixels = dimensions.width * dimensions.height;
+    // Agent Plan bills by the actual output pixel area. A 2K preset can still
+    // fall in the lower tier when its wide aspect ratio stays below 2.61M.
     const aboveTier = pixels === 0 || pixels > 2_610_000;
+    // Layer decomposition returns one base image at the requested tier and the
+    // remaining layers at 1.5K, which Agent Plan prices in the lower tier.
+    const lowerTierImages = layerDecomposition ? count - 1 + (aboveTier ? 0 : 1) : aboveTier ? 0 : count;
+    const higherTierImages = layerDecomposition ? (aboveTier ? 1 : 0) : aboveTier ? count : 0;
     return {
         image_count: count,
         n: count,
-        images_up_to_1_5k: aboveTier ? 0 : count,
-        images_above_1_5k: aboveTier ? count : 0,
+        images_up_to_1_5k: lowerTierImages,
+        images_above_1_5k: higherTierImages,
         input_images: Math.max(0, Math.floor(referenceImageCount)),
         layer_decomposition: layerDecomposition,
     };

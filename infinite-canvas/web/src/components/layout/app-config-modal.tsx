@@ -1,7 +1,7 @@
-import { App, Button, Form, Input, Modal, Progress, Radio, Select, Switch, Tabs } from "antd";
+import { App, Button, Form, Input, Modal, Progress, Radio, Segmented, Select, Switch, Tabs } from "antd";
 import type { TFunction } from "i18next";
-import { Cloud, Download, Pencil, Plus, RefreshCw, Trash2, Upload, Wifi } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Cloud, Download, GripVertical, Pencil, Plus, RefreshCw, Trash2, Upload, Wifi } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ModelPicker } from "@/components/model-picker";
@@ -9,6 +9,7 @@ import { videoResolutionOptions } from "@/components/video-settings-panel";
 import { BrandingSettings } from "@/components/layout/branding-settings";
 import { ChannelEditorDrawer } from "@/components/layout/channel-editor-drawer";
 import { ConfigLocalProxy } from "@/components/layout/config-local-proxy";
+import { ConfigNetworkDiagnostics } from "@/components/layout/config-network-diagnostics";
 import { ConfigPromptSources } from "@/components/layout/config-prompt-sources";
 import { ConfigPromptPresets } from "@/components/layout/config-prompt-presets";
 import { ConfigLocalStorage } from "@/components/layout/config-local-storage";
@@ -20,6 +21,7 @@ import type { AppLocale } from "@/i18n";
 import { exportAppConfig, importAppConfig } from "@/services/config-file";
 import { syncAppDataToWebdav, type AppSyncDomainKey, type AppSyncProgressEvent } from "@/services/app-sync";
 import { testWebdavConnection, WEBDAV_MANIFEST_FILE_NAME } from "@/services/webdav-sync";
+import { fetchCreditUsage, sortChannelsByUsage, type CreditUsage } from "@/services/api/new-api-credit";
 import { audioFormatOptions, audioVoiceOptions, normalizeAudioSpeedValue } from "@/lib/audio-generation";
 import { computeMediaSize, inferMediaRatio, inferMediaScale, mediaScaleOptions, parseVideoResolution } from "@/lib/media-size";
 import { createModelChannel, modelOptionsFromChannels, normalizeModelOptionValue, selectableModelsByCapability, useConfigStore, type AiConfig, type ApiCallFormat, type ConfigTabKey, type ModelCapability, type ModelChannel } from "@/stores/use-config-store";
@@ -72,13 +74,16 @@ export function AppConfigPanel({
     const configInputRef = useRef<HTMLInputElement>(null);
     const [activeTab, setActiveTab] = useState<ConfigTabKey>(initialTab);
     const [editingChannelId, setEditingChannelId] = useState("");
+    const [draggingChannelId, setDraggingChannelId] = useState("");
     const [testingWebdav, setTestingWebdav] = useState(false);
     const [syncingWebdav, setSyncingWebdav] = useState(false);
     const [webdavSyncStatus, setWebdavSyncStatus] = useState("");
     const [webdavDomainProgress, setWebdavDomainProgress] = useState(createWebdavDomainProgress);
+    const [channelBalances, setChannelBalances] = useState<Record<string, CreditUsage | null>>({});
     const config = useConfigStore((state) => state.config);
     const user = useUserStore((state) => state.user);
     const webdav = useConfigStore((state) => state.webdav);
+    const isConfigOpen = useConfigStore((state) => state.isConfigOpen);
     const updateConfig = useConfigStore((state) => state.updateConfig);
     const updateWebdavConfig = useConfigStore((state) => state.updateWebdavConfig);
     const shouldPromptContinue = useConfigStore((state) => state.shouldPromptContinue);
@@ -88,7 +93,33 @@ export function AppConfigPanel({
     const editingChannel = config.channels.find((channel) => channel.id === editingChannelId) || null;
     const locale = i18n.resolvedLanguage as AppLocale;
     const imageResolutionOptions = mediaScaleOptions.map((value) => ({ value, label: value === "auto" ? t("settingsPanels.common.auto") : value.toUpperCase() }));
+    const channelCredentialKey = config.channels.map((channel) => `${channel.id}:${channel.baseUrl}:${channel.apiKey}`).join("|");
+    const sortedChannels = useMemo(() => sortChannelsByUsage(config.channels, channelBalances), [channelBalances, config.channels]);
+    const displayedChannels = config.channelOrderMode === "manual" ? config.channels : sortedChannels;
     useEffect(() => setActiveTab(initialTab), [initialTab]);
+
+    useEffect(() => {
+        if (!isConfigOpen || activeTab !== "channels") return;
+        let disposed = false;
+        const controller = new AbortController();
+        const balances: Record<string, CreditUsage | null> = {};
+        const availableChannels = config.channels.filter((channel) => channel.baseUrl.trim() && channel.apiKey.trim());
+        void Promise.all(
+            availableChannels.map(async (channel) => {
+                try {
+                    balances[channel.id] = await fetchCreditUsage(channel, controller.signal);
+                } catch {
+                    balances[channel.id] = null;
+                }
+            }),
+        ).then(() => {
+            if (!disposed) setChannelBalances(balances);
+        });
+        return () => {
+            disposed = true;
+            controller.abort();
+        };
+    }, [activeTab, channelCredentialKey, isConfigOpen]);
 
     const saveConfig = (nextConfig: AiConfig) => {
         (Object.keys(nextConfig) as Array<keyof AiConfig>).forEach((key) => updateConfig(key, nextConfig[key]));
@@ -131,6 +162,26 @@ export function AppConfigPanel({
 
     const saveChannel = (channel: ModelChannel) => {
         updateChannels(config.channels.map((item) => (item.id === channel.id ? channel : item)));
+    };
+
+    const changeChannelOrderMode = (mode: string | number) => {
+        const nextMode = mode === "manual" ? "manual" : "balance";
+        if (nextMode === "manual" && config.channelOrderMode !== "manual") updateChannels(sortedChannels);
+        updateConfig("channelOrderMode", nextMode);
+    };
+
+    const moveChannel = (sourceId: string, targetId: string) => {
+        if (!sourceId || sourceId === targetId) return;
+        const current = config.channelOrderMode === "manual" ? config.channels : sortedChannels;
+        const sourceIndex = current.findIndex((item) => item.id === sourceId);
+        const targetIndex = current.findIndex((item) => item.id === targetId);
+        if (sourceIndex < 0 || targetIndex < 0) return;
+        const next = current.slice();
+        const [moved] = next.splice(sourceIndex, 1);
+        const insertionIndex = sourceIndex < targetIndex ? targetIndex - 1 : targetIndex;
+        next.splice(insertionIndex, 0, moved);
+        updateChannels(next);
+        setDraggingChannelId("");
     };
 
     const testWebdav = async () => {
@@ -212,15 +263,47 @@ export function AppConfigPanel({
                             <div>
                                 <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
                                     <div className="text-xs text-stone-500">{t("config.channels.description")}</div>
-                                    <Button type="primary" icon={<Plus className="size-4" />} onClick={addChannel}>
-                                        {t("config.channels.add")}
-                                    </Button>
+                                    <div className="flex items-center gap-2">
+                                        <Segmented
+                                            size="small"
+                                            value={config.channelOrderMode}
+                                            options={[
+                                                { value: "balance", label: t("config.channels.sortByBalance") },
+                                                { value: "manual", label: t("config.channels.manualOrder") },
+                                            ]}
+                                            onChange={changeChannelOrderMode}
+                                        />
+                                        <Button type="primary" icon={<Plus className="size-4" />} onClick={addChannel}>
+                                            {t("config.channels.add")}
+                                        </Button>
+                                    </div>
                                 </div>
+                                {config.channelOrderMode === "manual" ? <div className="mb-2 text-xs text-stone-500">{t("config.channels.dragHint")}</div> : null}
                                 <div className="space-y-2">
-                                    {config.channels.map((channel) => (
-                                        <div key={channel.id} className="flex items-center justify-between gap-3 rounded-lg border border-stone-200 px-4 py-3 dark:border-stone-800">
+                                    {displayedChannels.map((channel) => (
+                                        <div
+                                            key={channel.id}
+                                            draggable={config.channelOrderMode === "manual"}
+                                            onDragStart={(event) => {
+                                                setDraggingChannelId(channel.id);
+                                                event.dataTransfer.effectAllowed = "move";
+                event.dataTransfer.setData("text/plain", channel.id);
+                                            }}
+                                            onDragOver={(event) => {
+                                                if (config.channelOrderMode === "manual") event.preventDefault();
+                                            }}
+                                            onDrop={(event) => {
+                                                event.preventDefault();
+                                                moveChannel(draggingChannelId || event.dataTransfer.getData("text/plain"), channel.id);
+                                            }}
+                                            onDragEnd={() => setDraggingChannelId("")}
+                                            className={`flex items-center justify-between gap-3 rounded-lg border border-stone-200 px-4 py-3 dark:border-stone-800 ${config.channelOrderMode === "manual" ? "cursor-move" : ""} ${draggingChannelId === channel.id ? "opacity-50" : ""}`}
+                                        >
                                             <div className="min-w-0">
-                                                <div className="truncate text-sm font-semibold">{channel.name || t("config.channels.unnamed")}</div>
+                                                <div className="flex items-center gap-2">
+                                                    {config.channelOrderMode === "manual" ? <GripVertical className="size-4 shrink-0 opacity-45" /> : null}
+                                                    <div className="truncate text-sm font-semibold">{channel.name || t("config.channels.unnamed")}</div>
+                                                </div>
                                                 <div className="mt-1 truncate text-xs text-stone-500">
                                                     {apiFormatLabel(channel.apiFormat)} · {t("config.channels.modelCount", { count: channel.models.length })} · {channel.baseUrl || t("config.channels.missingUrl")}
                                                 </div>
@@ -241,6 +324,11 @@ export function AppConfigPanel({
                         key: "local-proxy",
                         label: t("config.tabs.localProxy"),
                         children: <ConfigLocalProxy />,
+                    },
+                    {
+                        key: "diagnostics",
+                        label: t("config.tabs.diagnostics"),
+                        children: <ConfigNetworkDiagnostics />,
                     },
                     {
                         key: "preferences",

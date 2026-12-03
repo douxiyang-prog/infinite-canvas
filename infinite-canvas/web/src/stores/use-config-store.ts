@@ -53,6 +53,7 @@ export type AiConfig = {
     background: string;
     count: string;
     canvasImageCount: string;
+    channelOrderMode: "balance" | "manual";
     proxyEnabled: boolean;
     proxyUrl: string;
     nodeRegenerateBehavior: "new-node" | "overwrite";
@@ -69,6 +70,7 @@ export type WebdavSyncConfig = {
 export type ConfigTabKey =
     | "channels"
     | "local-proxy"
+    | "diagnostics"
     | "preferences"
     | "prompt-sources"
     | "webdav"
@@ -134,6 +136,7 @@ export const defaultConfig: AiConfig = {
     background: "",
     count: "1",
     canvasImageCount: "3",
+    channelOrderMode: "balance",
     proxyEnabled: false,
     proxyUrl: DEFAULT_LOCAL_PROXY_URL,
     nodeRegenerateBehavior: "new-node",
@@ -260,6 +263,7 @@ function normalizeGlobalConfig(persistedConfigInput: Partial<AiConfig> | null | 
             videoWatermark: config.videoWatermark || "false",
             videoMode: config.videoMode === "reference" ? "reference" : "frames",
             canvasImageCount: config.canvasImageCount || "3",
+            channelOrderMode: config.channelOrderMode === "manual" ? "manual" : "balance",
             proxyEnabled: Boolean(config.proxyEnabled),
             proxyUrl: config.proxyUrl || DEFAULT_LOCAL_PROXY_URL,
             nodeRegenerateBehavior: config.nodeRegenerateBehavior === "overwrite" ? "overwrite" : "new-node",

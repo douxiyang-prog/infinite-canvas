@@ -73,6 +73,7 @@ function mockPricing(pluginExpression: string, ordinaryExpression = 'tier("base"
 }
 
 const pluginExpression = 'tier("base", u("images_above_1_5k") * 0.03150685 + u("images_up_to_1_5k") * 0.01780822 + u("input_images") * 0.0027)';
+const seedream55Expression = 'tier("base", u("images_up_to_1_5k") * 0.0178082192 + u("images_above_1_5k") * 0.0315068493 + max(u("input_images") - 1, 0) * 0.0068493151)';
 
 test("image cost prefers the task plugin expression over the ordinary model expression", async () => {
     mockPricing(pluginExpression);
@@ -100,6 +101,63 @@ test("image cost applies the lower Doubao pixel tier and reference image count",
     expect(estimate?.source).toBe("Doubao");
     expect(estimate?.total).toBeCloseTo(0.14971, 5);
 });
+
+test("Seedream 5.5 layer cost estimates one 2K base and lower-tier layers", async () => {
+    mockPricing(seedream55Expression);
+    const estimate = await fetchGenerationCost({
+        config: config("2048x2048"),
+        mode: "image",
+        count: 8,
+        referenceImageCount: 1,
+        layerDecomposition: true,
+        signal: new AbortController().signal,
+    });
+
+    expect(estimate?.source).toBe("Doubao");
+    expect(estimate?.total).toBeCloseTo(1.14, 5);
+});
+
+test("Seedream 5.5 layer cost keeps every output in the lower tier for 1K", async () => {
+    mockPricing(seedream55Expression);
+    const estimate = await fetchGenerationCost({
+        config: config("1024x1024"),
+        mode: "image",
+        count: 8,
+        referenceImageCount: 1,
+        layerDecomposition: true,
+        signal: new AbortController().signal,
+    });
+
+    expect(estimate?.source).toBe("Doubao");
+    expect(estimate?.total).toBeCloseTo(1.04, 5);
+});
+
+test("Seedream 5.5 bills a wide 2K output by pixel area instead of preset name", async () => {
+    mockPricing(seedream55Expression);
+    const estimate = await fetchGenerationCost({
+        config: config("2048x1152"),
+        mode: "image",
+        count: 1,
+        signal: new AbortController().signal,
+    });
+
+    expect(estimate?.source).toBe("Doubao");
+    expect(estimate?.total).toBeCloseTo(0.13, 5);
+});
+
+test("Seedream 5.5 bills outputs above 2.61M pixels in the higher tier", async () => {
+    mockPricing(seedream55Expression);
+    const estimate = await fetchGenerationCost({
+        config: config("2048x1536"),
+        mode: "image",
+        count: 1,
+        signal: new AbortController().signal,
+    });
+
+    expect(estimate?.source).toBe("Doubao");
+    expect(estimate?.total).toBeCloseTo(0.23, 5);
+});
+
 
 test("ordinary pricing remains the fallback when the plugin cannot price the request", async () => {
     mockPricing('tier("base", u("unsupported_usage") * 1)', 'tier("base", fixed(0.03150685))');
