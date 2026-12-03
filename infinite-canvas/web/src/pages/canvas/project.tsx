@@ -2212,7 +2212,7 @@ function InfiniteCanvasPage() {
     const generateLayerDecomposition = useCallback(
         async (node: CanvasNodeData, payload: CanvasLayerDecompositionPayload) => {
             if (!node.metadata?.content) return;
-            const { prompt, maxImages, annotationDataUrl, subtractFromBase } = payload;
+            const { prompt, maxImages, force1K, annotationDataUrl, subtractFromBase } = payload;
             const generationConfig = { ...buildGenerationConfig(effectiveConfig, node, "image"), count: "1" };
             const limit = getLayerDecompositionLimit(generationConfig.model);
             if (!limit) {
@@ -2235,7 +2235,7 @@ function InfiniteCanvasPage() {
                 storageKey: annotationDataUrl ? undefined : node.metadata.storageKey,
             };
             try {
-                const outputs = await requestLayerDecomposition(generationConfig, prompt, source, Math.min(maxImages, limit), { signal: controller.signal });
+                const outputs = await requestLayerDecomposition(generationConfig, prompt, source, Math.min(maxImages, limit), { signal: controller.signal, sizePreset: force1K ? "1K" : undefined });
                 const limitedOutputs = outputs.slice(0, limit);
                 const finalOutputs =
                     subtractFromBase && limitedOutputs.length > 1

@@ -16,6 +16,7 @@ export type CanvasLayerAnnotationRegion = { color: string; label: string };
 export type CanvasLayerDecompositionPayload = {
     prompt: string;
     maxImages: number;
+    force1K: boolean;
     annotationDataUrl?: string;
     regions: CanvasLayerAnnotationRegion[];
     subtractFromBase: boolean;
@@ -68,6 +69,7 @@ export function CanvasNodeLayerDecompositionDialog({
     const [erasing, setErasing] = useState(false);
     const [regionLabels, setRegionLabels] = useState<Record<string, string>>({});
     const [subtractFromBase, setSubtractFromBase] = useState(true);
+    const [force1K, setForce1K] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const drawingRef = useRef(false);
@@ -89,6 +91,7 @@ export function CanvasNodeLayerDecompositionDialog({
         setBrushSize(10);
         setErasing(false);
         setSubtractFromBase(true);
+        setForce1K(false);
         setSubmitting(false);
         setRegionLabels(Object.fromEntries(annotationColors.map((item) => [item.color, t(item.labelKey)])));
     }, [dataUrl, open, t]);
@@ -124,6 +127,7 @@ export function CanvasNodeLayerDecompositionDialog({
             setRegionLabels((current) => ({ ...current, ...Object.fromEntries(preset.params.regions!.map((region) => [region.color, region.label])) }));
         }
         setSubtractFromBase(preset.params.subtractFromBase !== false);
+        setForce1K(preset.params.force1K === true);
         setActivePresetId(preset.id);
         if (allowedModels.includes(preset.params.model)) onModelChange(preset.params.model);
         else message.warning(t("canvas.editors.layerSplitPresetModelUnavailable"));
@@ -137,6 +141,7 @@ export function CanvasNodeLayerDecompositionDialog({
                 model: config.model,
                 prompt: prompt.trim(),
                 maxImages: outputCount,
+                force1K,
                 regions: annotationColors.map((item) => ({ color: item.color, label: regionLabels[item.color]?.trim() || t(item.labelKey) })),
                 subtractFromBase,
             },
@@ -213,6 +218,7 @@ export function CanvasNodeLayerDecompositionDialog({
             await onConfirm({
                 prompt: [prompt.trim(), t("canvas.editors.layerSplitDesiredCount", { count: desiredLayerCount }), instructions].filter(Boolean).join("\n\n"),
                 maxImages: outputCount,
+                force1K,
                 annotationDataUrl,
                 regions: usedRegions,
                 subtractFromBase,
@@ -336,6 +342,13 @@ export function CanvasNodeLayerDecompositionDialog({
                         <div className="rounded-xl border px-4 py-3 text-xs leading-5 opacity-60">{t("canvas.editors.layerSplitModelHint")}</div>
                         <div className="flex items-center justify-between gap-4 rounded-xl border px-4 py-3">
                             <div>
+                                <div className="text-sm font-medium">{t("canvas.editors.layerSplitForce1K")}</div>
+                                <div className="mt-1 text-xs leading-5 opacity-55">{t("canvas.editors.layerSplitForce1KHint")}</div>
+                            </div>
+                            <Switch checked={force1K} onChange={setForce1K} />
+                        </div>
+                        <div className="flex items-center justify-between gap-4 rounded-xl border px-4 py-3">
+                            <div>
                                 <div className="text-sm font-medium">{t("canvas.editors.layerSplitSubtractBase")}</div>
                                 <div className="mt-1 text-xs leading-5 opacity-55">{t("canvas.editors.layerSplitSubtractBaseHint")}</div>
                             </div>
@@ -355,7 +368,7 @@ export function CanvasNodeLayerDecompositionDialog({
                             </Button>
                         </div>
                         <div className="flex items-center justify-between gap-3">
-                            <NewApiGenerationCost config={config} mode="image" count={outputCount} referenceImageCount={1} layerDecomposition />
+                            <NewApiGenerationCost config={force1K ? { ...config, size: "1024x1024" } : config} mode="image" count={outputCount} referenceImageCount={1} layerDecomposition />
                             <Button type="primary" size="large" loading={submitting} icon={<Layers className="size-4" />} disabled={!canSubmit} onClick={() => void submit()}>
                                 {t("canvas.editors.layerSplitGenerate")}
                             </Button>

@@ -852,6 +852,8 @@ export default {
             layerSplitModelHint: "Seedream 5.0 Pro / Flash supports one base image plus up to 16 layers. Seedream 5.5 supports one base image plus up to 99 layers.",
             layerSplitSubtractBase: "Remove separated regions from the base",
             layerSplitSubtractBaseHint: "Uses each transparent layer's alpha area to clear the base image, leaving transparent holes. The background is not automatically reconstructed.",
+            layerSplitForce1K: "Force 1K layer split",
+            layerSplitForce1KHint: "Uses the 1K tier for this split request. It does not force a 1:1 ratio; the source image and upstream model determine the output ratio.",
             layerSplitGenerate: "Split layers",
         },
         plugins: {

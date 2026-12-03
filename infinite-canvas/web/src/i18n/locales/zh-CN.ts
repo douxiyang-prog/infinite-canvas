@@ -834,6 +834,8 @@ export default {
             layerSplitModelHint: "Seedream 5.0 Pro / Flash 最多 1 张底图 + 16 个图层；Seedream 5.5 最多 1 张底图 + 99 个图层。",
             layerSplitSubtractBase: "从底图扣除已拆区域",
             layerSplitSubtractBaseHint: "读取每个透明图层的 Alpha 区域并从底图清除，底图会留下透明镂空；不会自动补全背景。",
+            layerSplitForce1K: "强制 1K 分层",
+            layerSplitForce1KHint: "仅本次分层请求使用 1K 档。不会强制 1:1，输出比例仍由参考图和上游模型决定。",
             layerSplitGenerate: "开始拆分",
         },
         plugins: {

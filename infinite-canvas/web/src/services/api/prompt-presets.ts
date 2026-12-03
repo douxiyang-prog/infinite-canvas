@@ -30,6 +30,7 @@ export type LayerSplitPresetParams = {
     model: string;
     prompt: string;
     maxImages: number;
+    force1K?: boolean;
     regions?: Array<{ color: string; label: string }>;
     subtractFromBase?: boolean;
 };
@@ -81,6 +82,7 @@ export function createPromptPreset(preset?: Partial<PromptPreset>): PromptPreset
             model: source.model?.trim() || "",
             prompt: source.prompt?.trim() || preset.prompt?.trim() || "",
             maxImages: Math.max(2, Math.min(100, Math.floor(Number(source.maxImages) || 8))),
+            force1K: Boolean(source.force1K),
             ...(Array.isArray(source.regions) ? { regions: source.regions.map((region) => ({ color: String(region.color || ""), label: String(region.label || "").trim() })).filter((region) => region.color) } : {}),
             subtractFromBase: source.subtractFromBase !== false,
         };

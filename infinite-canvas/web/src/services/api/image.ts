@@ -90,6 +90,7 @@ type GeminiPayload = {
 };
 type GeminiStreamState = { buffer: string; text: string; toolCalls: ResponseToolCall[]; error?: string };
 type RequestOptions = { signal?: AbortSignal };
+type LayerDecompositionRequestOptions = RequestOptions & { sizePreset?: "1K" | "2K" };
 
 const IMAGE_QUALITY_VALUES = ["low", "medium", "high", "xhigh", "max"];
 const DEFAULT_IMAGE_SHORT_SIDE = 1024;
@@ -817,12 +818,12 @@ export async function requestEdit(config: AiConfig, prompt: string, references: 
     }
 }
 
-export async function requestLayerDecomposition(config: AiConfig, prompt: string, reference: ReferenceImage, maxImages: number, options?: RequestOptions) {
+export async function requestLayerDecomposition(config: AiConfig, prompt: string, reference: ReferenceImage, maxImages: number, options?: LayerDecompositionRequestOptions) {
     const requestConfig = resolveModelRequestConfig(config, config.model || config.imageModel);
     if (requestConfig.apiFormat === "gemini") throw new Error(apiText("layerDecompositionUnsupported"));
 
     const scale = inferMediaScale(config.size);
-    const size = scale === "1k" ? "1K" : "2K";
+    const size = options?.sizePreset || (scale === "1k" ? "1K" : "2K");
     const image = await imageToDataUrl(reference);
     const supportsOutputLimit = supportsLayerOutputLimit(requestConfig.model);
     try {
