@@ -30,10 +30,10 @@ export function NewApiCreditBadge({ variant = "default" }: { variant?: "default"
     const usageChannel = channels.find((item) => item.id === usageChannelId) || channel;
     const iconStyle: CSSProperties | undefined = variant === "canvas" ? { color: theme.node.text } : undefined;
     const remaining = usage ? Math.max(0, usage.total - usage.used) : 0;
-    const remainingText = usage ? (usage.unlimited ? "∞" : formatCredit(remaining, usage.displayType, i18n.resolvedLanguage === "zh-CN")) : "--";
-    const totalText = usage ? (usage.unlimited ? "∞" : formatCredit(usage.total, usage.displayType, i18n.resolvedLanguage === "zh-CN")) : "--";
-    const exactRemainingText = usage ? (usage.unlimited ? t("topNav.creditUsageUnlimited") : formatExactCredit(remaining, usage.displayType, i18n.resolvedLanguage === "zh-CN")) : "--";
-    const exactTotalText = usage ? (usage.unlimited ? t("topNav.creditUsageUnlimited") : formatExactCredit(usage.total, usage.displayType, i18n.resolvedLanguage === "zh-CN")) : "--";
+    const remainingText = usage ? (usage.unlimited ? "∞" : formatCredit(remaining, usage, i18n.resolvedLanguage === "zh-CN")) : "--";
+    const totalText = usage ? (usage.unlimited ? "∞" : formatCredit(usage.total, usage, i18n.resolvedLanguage === "zh-CN")) : "--";
+    const exactRemainingText = usage ? (usage.unlimited ? t("topNav.creditUsageUnlimited") : formatExactCredit(remaining, usage, i18n.resolvedLanguage === "zh-CN")) : "--";
+    const exactTotalText = usage ? (usage.unlimited ? t("topNav.creditUsageUnlimited") : formatExactCredit(usage.total, usage, i18n.resolvedLanguage === "zh-CN")) : "--";
     const label = usage ? t("topNav.creditUsageLabel", { remaining: exactRemainingText, total: exactTotalText, channel: usageChannel.name }) : t(status === "error" ? "topNav.creditUsageUnavailable" : "topNav.creditUsageLoading");
 
     useEffect(() => {
@@ -152,7 +152,7 @@ export function NewApiCreditBadge({ variant = "default" }: { variant?: "default"
                             : itemUsage
                               ? itemUsage.unlimited
                                   ? "∞ / ∞"
-                                  : `${formatCredit(Math.max(0, itemUsage.total - itemUsage.used), itemUsage.displayType, i18n.resolvedLanguage === "zh-CN")} / ${formatCredit(itemUsage.total, itemUsage.displayType, i18n.resolvedLanguage === "zh-CN")}`
+                                  : `${formatCredit(Math.max(0, itemUsage.total - itemUsage.used), itemUsage, i18n.resolvedLanguage === "zh-CN")} / ${formatCredit(itemUsage.total, itemUsage, i18n.resolvedLanguage === "zh-CN")}`
                               : "--";
                         return (
                             <div key={item.id} className="flex items-center justify-between gap-3 rounded-md px-2 py-2 text-xs">
@@ -183,8 +183,15 @@ export function NewApiCreditBadge({ variant = "default" }: { variant?: "default"
     );
 }
 
-function formatCredit(value: number, displayType: CreditUsage["displayType"], chinese: boolean) {
-    const unit = displayType === "CNY" ? "¥" : displayType === "USD" ? "$" : chinese ? "积分" : "credits";
+function creditUnit(usage: Pick<CreditUsage, "displayType" | "symbol">, chinese: boolean) {
+    if (usage.displayType === "CUSTOM") return usage.symbol || "¤";
+    if (usage.displayType === "CNY") return "¥";
+    if (usage.displayType === "USD") return "$";
+    return chinese ? "积分" : "credits";
+}
+
+function formatCredit(value: number, usage: Pick<CreditUsage, "displayType" | "symbol">, chinese: boolean) {
+    const unit = creditUnit(usage, chinese);
     let amount: string;
     if (value >= 10_000) {
         const compact = Math.round((value / 10_000) * 10) / 10;
@@ -192,14 +199,16 @@ function formatCredit(value: number, displayType: CreditUsage["displayType"], ch
     } else {
         amount = value.toLocaleString(undefined, { maximumFractionDigits: 2 });
     }
-    return displayType === "TOKENS" ? `${amount} ${unit}` : `${unit}${amount}`;
+    if (usage.displayType === "CUSTOM") return `${unit} ${amount}`;
+    return usage.displayType === "TOKENS" ? `${amount} ${unit}` : `${unit}${amount}`;
 }
 
-function formatExactCredit(value: number, displayType: CreditUsage["displayType"], chinese: boolean) {
-    const unit = displayType === "CNY" ? "¥" : displayType === "USD" ? "$" : chinese ? "积分" : "credits";
+function formatExactCredit(value: number, usage: Pick<CreditUsage, "displayType" | "symbol">, chinese: boolean) {
+    const unit = creditUnit(usage, chinese);
     const amount = value.toLocaleString(undefined, {
-        minimumFractionDigits: displayType === "TOKENS" ? 0 : 2,
-        maximumFractionDigits: displayType === "TOKENS" ? 0 : 6,
+        minimumFractionDigits: usage.displayType === "TOKENS" || usage.displayType === "CUSTOM" ? 0 : 2,
+        maximumFractionDigits: usage.displayType === "TOKENS" ? 0 : usage.displayType === "CUSTOM" ? 4 : 6,
     });
-    return displayType === "TOKENS" ? `${amount} ${unit}` : `${unit}${amount}`;
+    if (usage.displayType === "CUSTOM") return `${unit} ${amount}`;
+    return usage.displayType === "TOKENS" ? `${amount} ${unit}` : `${unit}${amount}`;
 }

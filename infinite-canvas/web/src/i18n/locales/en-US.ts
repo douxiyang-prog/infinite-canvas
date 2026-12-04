@@ -895,6 +895,7 @@ export default {
             editImage: "Describe how you want to change this image",
             editText: "Describe how you want to revise this text",
             expandEditor: "Expand editor",
+            fontSize: "Font size",
             editorTitle: "Edit prompt",
             stopGeneration: "Stop generation",
             generate: "Generate",

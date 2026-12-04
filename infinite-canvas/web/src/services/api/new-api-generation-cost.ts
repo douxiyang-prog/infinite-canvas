@@ -22,7 +22,8 @@ export type GenerationCostEstimate = {
     total: number;
     unit: number;
     imageCount: number;
-    currency: "CNY" | "USD";
+    currency: "CNY" | "USD" | "CUSTOM";
+    symbol?: string;
     source?: string;
     usage?: Pick<VideoBillingUsage, "seconds" | "resolution" | "automatic">;
 };
@@ -72,8 +73,10 @@ export async function fetchGenerationCost({ config, mode, count, hasVideoReferen
 
     const displayType = String(site?.data?.quota_display_type || "CNY").toUpperCase();
     const exchangeRate = Number(site?.data?.usd_exchange_rate || 7.3);
-    const currency = displayType === "USD" ? "USD" : "CNY";
-    const multiplier = currency === "CNY" ? exchangeRate : 1;
+    const customRate = Number(site?.data?.custom_currency_exchange_rate) || 1;
+    const customSymbol = String(site?.data?.custom_currency_symbol || "¤");
+    const currency = displayType === "USD" ? "USD" : displayType === "CUSTOM" ? "CUSTOM" : "CNY";
+    const multiplier = currency === "USD" ? 1 : currency === "CUSTOM" ? customRate : exchangeRate;
     const total = totalUsd * multiplier;
     const unit = total / (mode === "image" ? imageCount : 1);
     return {
@@ -81,6 +84,7 @@ export async function fetchGenerationCost({ config, mode, count, hasVideoReferen
         total,
         imageCount,
         currency,
+        ...(currency === "CUSTOM" ? { symbol: customSymbol } : {}),
         ...(pluginPricing?.source ? { source: pluginPricing.source } : {}),
         ...(videoUsage ? { usage: { seconds: videoUsage.seconds, resolution: videoUsage.resolution, automatic: videoUsage.automatic } } : {}),
     };

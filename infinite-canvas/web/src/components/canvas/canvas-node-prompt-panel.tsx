@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, LoaderCircle, Maximize2 } from "lucide-react";
+import { ArrowUp, LoaderCircle, Maximize2, Minus, Plus } from "lucide-react";
 import { Button, Modal, Tooltip } from "antd";
 import { useTranslation } from "react-i18next";
 
@@ -22,6 +22,17 @@ import { NewApiGenerationCost } from "./new-api-generation-cost";
 import { VoiceInputButton } from "@/components/ui/voice-input-button";
 
 export type CanvasNodeGenerationMode = CanvasGenerationMode;
+
+const PROMPT_FONT_SIZE_STORAGE_KEY = "canvas-prompt-font-size";
+const PROMPT_FONT_SIZE_DEFAULT = 14;
+const PROMPT_FONT_SIZE_MIN = 12;
+const PROMPT_FONT_SIZE_MAX = 24;
+const PROMPT_FONT_SIZE_STEP = 2;
+
+function readPromptFontSize() {
+    const size = Number(window.localStorage.getItem(PROMPT_FONT_SIZE_STORAGE_KEY));
+    return Number.isFinite(size) && size >= PROMPT_FONT_SIZE_MIN && size <= PROMPT_FONT_SIZE_MAX ? Math.round(size) : PROMPT_FONT_SIZE_DEFAULT;
+}
 
 type CanvasNodePromptPanelProps = {
     node: CanvasNodeData;
@@ -67,6 +78,12 @@ export function CanvasNodePromptPanel({
     const isEditingExistingContent = hasTextContent || hasImageContent;
     const [prompt, setPrompt] = useState(node.metadata?.composerContent ?? node.metadata?.prompt ?? "");
     const [expanded, setExpanded] = useState(false);
+    const [promptFontSize, setPromptFontSize] = useState(readPromptFontSize);
+    const changePromptFontSize = (next: number) => {
+        const size = Math.min(PROMPT_FONT_SIZE_MAX, Math.max(PROMPT_FONT_SIZE_MIN, next));
+        setPromptFontSize(size);
+        window.localStorage.setItem(PROMPT_FONT_SIZE_STORAGE_KEY, String(size));
+    };
     const promptInputRef = useRef<CanvasPromptChipInputHandle>(null);
     const expandedPromptInputRef = useRef<CanvasPromptChipInputHandle>(null);
 
@@ -101,7 +118,14 @@ export function CanvasNodePromptPanel({
             onPointerDown={(event) => event.stopPropagation()}
             onWheel={(event) => event.stopPropagation()}
         >
-            <CanvasNodeReferenceBar nodeId={node.id} nodes={nodes} connectedNodes={connectedNodes} onDisconnect={onDisconnectReference} onStartSelection={onStartReferenceSelection} />
+            <CanvasNodeReferenceBar
+                nodeId={node.id}
+                nodes={nodes}
+                connectedNodes={connectedNodes}
+                onDisconnect={onDisconnectReference}
+                onStartSelection={onStartReferenceSelection}
+                trailing={<PromptFontSizeControl value={promptFontSize} onChange={changePromptFontSize} theme={theme} />}
+            />
             <CanvasPromptChipInput
                 ref={promptInputRef}
                 value={prompt}
@@ -109,7 +133,7 @@ export function CanvasNodePromptPanel({
                 onChange={updatePrompt}
                 onSubmit={submit}
                 className="thin-scrollbar h-40 w-full cursor-text resize-none rounded-xl px-3 py-2 text-sm leading-5 outline-none"
-                style={{ background: "transparent", color: theme.node.text }}
+                style={{ background: "transparent", color: theme.node.text, fontSize: `${promptFontSize}px`, lineHeight: `${Math.round(promptFontSize * 1.5)}px` }}
                 placeholder={t(`canvas.promptPanel.${mode === "image" && hasImageContent ? "editImage" : mode === "text" && hasTextContent ? "editText" : mode}`)}
             />
 
@@ -242,6 +266,39 @@ export function CanvasNodePromptPanel({
                     </div>
                 </div>
             </Modal>
+        </div>
+    );
+}
+
+function PromptFontSizeControl({ value, onChange, theme }: { value: number; onChange: (value: number) => void; theme: (typeof canvasThemes)[keyof typeof canvasThemes] }) {
+    const { t } = useTranslation();
+    const buttonClassName = "grid size-6 place-items-center rounded-full transition hover:bg-black/5 disabled:opacity-30 dark:hover:bg-white/10";
+    return (
+        <div className="flex shrink-0 items-center gap-1.5 font-normal" style={{ color: theme.node.muted }}>
+            <span>{t("canvas.promptPanel.fontSize")}</span>
+            <div className="flex h-6 items-center rounded-full border" style={{ borderColor: theme.toolbar.border, color: theme.node.text }}>
+                <button
+                    type="button"
+                    className={buttonClassName}
+                    disabled={value <= PROMPT_FONT_SIZE_MIN}
+                    onClick={() => onChange(value - PROMPT_FONT_SIZE_STEP)}
+                    title={t("canvas.nodeToolbar.decreaseFont")}
+                    aria-label={t("canvas.nodeToolbar.decreaseFont")}
+                >
+                    <Minus className="size-3" />
+                </button>
+                <span className="w-5 text-center tabular-nums">{value}</span>
+                <button
+                    type="button"
+                    className={buttonClassName}
+                    disabled={value >= PROMPT_FONT_SIZE_MAX}
+                    onClick={() => onChange(value + PROMPT_FONT_SIZE_STEP)}
+                    title={t("canvas.nodeToolbar.increaseFont")}
+                    aria-label={t("canvas.nodeToolbar.increaseFont")}
+                >
+                    <Plus className="size-3" />
+                </button>
+            </div>
         </div>
     );
 }

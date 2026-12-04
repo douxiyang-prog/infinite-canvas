@@ -877,6 +877,7 @@ export default {
             editImage: "请输入你想要把这张图修改成什么",
             editText: "请输入你想要将本段文本修改成什么",
             expandEditor: "放大编辑",
+            fontSize: "字号",
             editorTitle: "编辑提示词",
             stopGeneration: "停止生成",
             generate: "生成",

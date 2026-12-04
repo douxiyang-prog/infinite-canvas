@@ -52,19 +52,19 @@ export function NewApiGenerationCost({ config, mode, count, hasVideoReference = 
 
     if (mode !== "image" && mode !== "video") return null;
 
-    const formattedTotal = estimate ? formatMoney(estimate.total, estimate.currency, i18n.resolvedLanguage === "zh-CN", 2) : "--";
+    const formattedTotal = estimate ? formatMoney(estimate.total, estimate, i18n.resolvedLanguage === "zh-CN", 2) : "--";
     const detail =
         estimate && mode === "video" && estimate.usage
             ? t(estimate.usage.automatic ? "costEstimate.videoDetailAuto" : "costEstimate.videoDetail", {
                   seconds: estimate.usage.seconds,
                   resolution: estimate.usage.resolution,
-                  total: formatMoney(estimate.total, estimate.currency, i18n.resolvedLanguage === "zh-CN", 4),
+                  total: formatMoney(estimate.total, estimate, i18n.resolvedLanguage === "zh-CN", 4),
               })
             : estimate
               ? t("costEstimate.detail", {
                     count: estimate.imageCount,
-                    unit: formatMoney(estimate.unit, estimate.currency, i18n.resolvedLanguage === "zh-CN", 4),
-                    total: formatMoney(estimate.total, estimate.currency, i18n.resolvedLanguage === "zh-CN", 4),
+                    unit: formatMoney(estimate.unit, estimate, i18n.resolvedLanguage === "zh-CN", 4),
+                    total: formatMoney(estimate.total, estimate, i18n.resolvedLanguage === "zh-CN", 4),
                 })
               : t("costEstimate.unavailable");
 
@@ -87,7 +87,12 @@ export function NewApiGenerationCost({ config, mode, count, hasVideoReference = 
     );
 }
 
-function formatMoney(value: number, currency: GenerationCostEstimate["currency"], chinese: boolean, fractionDigits: number) {
-    const symbol = currency === "CNY" ? "¥" : "$";
-    return `${symbol}${value.toLocaleString(undefined, { minimumFractionDigits: fractionDigits, maximumFractionDigits: fractionDigits })}${chinese ? "" : ` ${currency}`}`;
+function formatMoney(value: number, estimate: GenerationCostEstimate, chinese: boolean, fractionDigits: number) {
+    const custom = estimate.currency === "CUSTOM";
+    const symbol = estimate.currency === "CNY" ? "¥" : estimate.currency === "USD" ? "$" : estimate.symbol || "¤";
+    const amount = value.toLocaleString(undefined, {
+        minimumFractionDigits: custom ? 0 : fractionDigits,
+        maximumFractionDigits: fractionDigits,
+    });
+    return custom ? `${symbol} ${amount}` : `${symbol}${amount}${chinese ? "" : ` ${estimate.currency}`}`;
 }

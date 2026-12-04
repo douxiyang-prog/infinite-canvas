@@ -3,7 +3,8 @@ import type { ModelChannel } from "@/stores/use-config-store";
 export type CreditUsage = {
     used: number;
     total: number;
-    displayType: "CNY" | "USD" | "TOKENS";
+    displayType: "CNY" | "USD" | "TOKENS" | "CUSTOM";
+    symbol?: string;
     unlimited: boolean;
 };
 
@@ -44,6 +45,10 @@ export async function fetchCreditUsage(channel: ModelChannel, signal: AbortSigna
     const used = Number(usage?.total_usage) / 100;
     if (!Number.isFinite(total) || total < 0 || !Number.isFinite(used) || used < 0) throw new Error("Invalid New API billing response");
     const configuredType = String(site?.data?.quota_display_type || "CNY").toUpperCase();
-    const displayType = configuredType === "USD" || configuredType === "TOKENS" ? configuredType : "CNY";
-    return { used, total, displayType, unlimited: total === 100_000_000 };
+    const displayType = configuredType === "USD" || configuredType === "TOKENS" || configuredType === "CUSTOM" ? configuredType : "CNY";
+    const unlimited = total === 100_000_000;
+    // 自定义货币由后台按 1 USD = X 自定义货币 配置，账单接口返回的仍是 USD 金额。
+    const customRate = displayType === "CUSTOM" ? Number(site?.data?.custom_currency_exchange_rate) || 1 : 1;
+    const symbol = displayType === "CUSTOM" ? String(site?.data?.custom_currency_symbol || "¤") : undefined;
+    return { used: used * customRate, total: total * customRate, displayType, symbol, unlimited };
 }
