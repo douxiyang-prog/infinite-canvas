@@ -413,7 +413,7 @@ export function AppConfigPanel({
                     },
                     {
                         key: "prompt-presets",
-                        label: "提示词预设",
+                        label: t("config.tabs.promptPresets"),
                         children: <ConfigPromptPresets />,
                     },
                     {

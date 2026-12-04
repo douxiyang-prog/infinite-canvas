@@ -1,5 +1,6 @@
 import { create } from "zustand";
 
+import i18n from "@/i18n";
 import { localForageStorage } from "@/lib/localforage-storage";
 import {
     createServerAsset,
@@ -152,7 +153,7 @@ export const useAssetStore = create<AssetStore>()(
         updateAsset: async (id, patch) => {
             await get().loadAssets();
             const current = get().assets.find((asset) => asset.id === id);
-            if (!current) throw new Error("资产不存在");
+            if (!current) throw new Error(i18n.t("assets.missing"));
             const next = { ...current, ...patch } as Asset;
             const saved = (await updateServerAsset(id, next)).asset;
             const displayAsset = await normalizeAssetForDisplay(saved);

@@ -10,7 +10,7 @@ import { useUserStore } from "@/stores/use-user-store";
 
 export function useGlobalConfigSync() {
     const { message } = App.useApp();
-    const { i18n } = useTranslation();
+    const { t } = useTranslation();
     const user = useUserStore((state) => state.user);
 
     useEffect(() => {
@@ -22,7 +22,6 @@ export function useGlobalConfigSync() {
         let saving = false;
         let pending = false;
 
-        const english = i18n.resolvedLanguage === "en-US";
         useConfigStore.getState().resetConfigForSession();
 
         const applySnapshot = (snapshot: GlobalConfigResponse) => {
@@ -50,7 +49,7 @@ export function useGlobalConfigSync() {
                         if (!active) return;
                         const description = error instanceof Error ? error.message : String(error);
                         useConfigStore.getState().setConfigHydrated(true);
-                        message.error(english ? `Could not load account channels: ${description}` : `账号渠道加载失败：${description}`);
+                        message.error(t("config.accountChannelsLoadFailed", { error: description }));
                     });
             const refreshOnFocus = () => {
                 if (document.visibilityState === "visible") void refresh();
@@ -81,7 +80,7 @@ export function useGlobalConfigSync() {
             } catch (error) {
                 ready = false;
                 const description = error instanceof Error ? error.message : String(error);
-                message.error(english ? `Global settings save failed: ${description}` : `全局设置保存失败：${description}`);
+                message.error(t("config.globalSettingsSaveFailed", { error: description }));
             } finally {
                 saving = false;
                 if (pending && ready && active) {
@@ -137,7 +136,7 @@ export function useGlobalConfigSync() {
                 if (!active) return;
                 const description = error instanceof Error ? error.message : String(error);
                 useConfigStore.getState().setConfigHydrated(true);
-                message.error(english ? `Could not load global settings: ${description}` : `全局设置加载失败：${description}`);
+                message.error(t("config.globalSettingsLoadFailed", { error: description }));
             });
 
         return () => {
@@ -147,5 +146,5 @@ export function useGlobalConfigSync() {
             unsubscribePromptPresets();
             if (saveTimer) clearTimeout(saveTimer);
         };
-    }, [i18n.resolvedLanguage, message, user]);
+    }, [message, t, user]);
 }

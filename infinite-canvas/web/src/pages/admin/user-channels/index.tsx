@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { App, Button, Checkbox, Empty, Input, Spin, Switch, Tag } from "antd";
 import { useQuery } from "@tanstack/react-query";
 import { Navigate, useSearchParams } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 
 import { fetchUsers } from "@/services/api/users";
 import { fetchUserChannelConfig, saveUserChannelConfig } from "@/services/api/user-channels";
@@ -21,6 +22,7 @@ export default function AdminUserChannelsPage() {
 }
 
 export function AdminUserChannelsPanel() {
+    const { t } = useTranslation();
     const { message } = App.useApp();
     const [searchParams] = useSearchParams();
     const [keyword, setKeyword] = useState("");
@@ -72,9 +74,9 @@ export function AdminUserChannelsPanel() {
             setVersion(result.assignment.version);
             setChannelIds(result.assignment.channelIds);
             await configQuery.refetch();
-            message.success(`已更新 ${selectedUser.displayName} 的渠道配置`);
+            message.success(t("admin.userChannels.updated", { name: selectedUser.displayName }));
         } catch (error) {
-            message.error(error instanceof Error ? error.message : "保存用户渠道配置失败");
+            message.error(error instanceof Error ? error.message : t("admin.userChannels.saveFailed"));
         } finally {
             setSaving(false);
         }
@@ -86,14 +88,14 @@ export function AdminUserChannelsPanel() {
                 <div className="mb-6">
                     <h1 className="flex items-center gap-2 text-xl font-semibold text-stone-950 dark:text-stone-100">
                         <RadioTower className="size-5" />
-                        用户渠道配置
+                        {t("admin.userChannels.title")}
                     </h1>
-                    <p className="mt-1 text-sm text-stone-500">渠道统一在全局管理中维护，这里只控制每个账号可以使用哪些渠道。</p>
+                    <p className="mt-1 text-sm text-stone-500">{t("admin.userChannels.description")}</p>
                 </div>
 
                 <section className="grid min-h-[560px] overflow-hidden rounded-xl border border-stone-200 md:grid-cols-[280px_minmax(0,1fr)] dark:border-stone-800">
                     <aside className="border-b border-stone-200 bg-stone-50 p-3 md:border-b-0 md:border-r dark:border-stone-800 dark:bg-stone-900/40">
-                        <Input allowClear placeholder="搜索用户" value={keyword} onChange={(event) => setKeyword(event.target.value)} />
+                        <Input allowClear placeholder={t("admin.userChannels.searchUsers")} value={keyword} onChange={(event) => setKeyword(event.target.value)} />
                         <div className="mt-3 space-y-1">
                             {usersQuery.isLoading ? (
                                 <div className="flex justify-center py-10">
@@ -103,7 +105,7 @@ export function AdminUserChannelsPanel() {
                             {filteredUsers.map((user) => (
                                 <UserButton key={user.id} user={user} active={user.id === selectedUserId} onClick={() => setSelectedUserId(user.id)} />
                             ))}
-                            {!usersQuery.isLoading && !filteredUsers.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="没有匹配用户" className="py-8" /> : null}
+                            {!usersQuery.isLoading && !filteredUsers.length ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("admin.userChannels.noMatchUsers")} className="py-8" /> : null}
                         </div>
                     </aside>
 
@@ -114,11 +116,11 @@ export function AdminUserChannelsPanel() {
                                     <div>
                                         <h2 className="text-base font-semibold">{selectedUser.displayName}</h2>
                                         <p className="mt-1 text-xs text-stone-500">
-                                            @{selectedUser.username} · {selectedUser.role === "admin" ? "管理员" : "普通用户"}
+                                            @{selectedUser.username} · {selectedUser.role === "admin" ? t("topNav.roleAdmin") : t("admin.users.roleUserOption")}
                                         </p>
                                     </div>
                                     <Button type="primary" icon={<Save className="size-4" />} loading={saving} disabled={configQuery.isLoading || targetIsAdmin} onClick={() => void save()}>
-                                        保存配置
+                                        {t("admin.userChannels.saveConfig")}
                                     </Button>
                                 </div>
 
@@ -127,33 +129,33 @@ export function AdminUserChannelsPanel() {
                                         <Spin />
                                     </div>
                                 ) : configQuery.isError ? (
-                                    <div className="py-16 text-center text-sm text-red-500">{configQuery.error instanceof Error ? configQuery.error.message : "读取渠道配置失败"}</div>
+                                    <div className="py-16 text-center text-sm text-red-500">{configQuery.error instanceof Error ? configQuery.error.message : t("admin.userChannels.readFailed")}</div>
                                 ) : (
                                     <div className="pt-5">
                                         {targetIsAdmin ? (
-                                            <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-xs text-blue-700 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-300">管理员始终使用全部全局渠道，无需单独分配。</div>
+                                            <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-xs text-blue-700 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-300">{t("admin.userChannels.adminAllChannels")}</div>
                                         ) : null}
                                         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-stone-200 p-4 dark:border-stone-800">
                                             <div>
-                                                <div className="text-sm font-medium">允许全部渠道</div>
-                                                <div className="mt-1 text-xs text-stone-500">开启后自动包含以后新增的全局渠道。</div>
+                                                <div className="text-sm font-medium">{t("admin.userChannels.allowAll")}</div>
+                                                <div className="mt-1 text-xs text-stone-500">{t("admin.userChannels.allowAllHint")}</div>
                                             </div>
-                                            <Switch checked={usesAllChannels} disabled={targetIsAdmin} checkedChildren="全选" unCheckedChildren="自定义" onChange={setAllChannels} />
+                                            <Switch checked={usesAllChannels} disabled={targetIsAdmin} checkedChildren={t("admin.userChannels.selectAll")} unCheckedChildren={t("admin.userChannels.custom")} onChange={setAllChannels} />
                                         </div>
 
                                         <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
                                             <div>
-                                                <div className="text-sm font-medium">可用渠道</div>
+                                                <div className="text-sm font-medium">{t("admin.userChannels.availableChannels")}</div>
                                                 <div className="mt-1 text-xs text-stone-500">
-                                                    已选择 {usesAllChannels ? channels.length : channelIds.length} / {channels.length}
+                                                    {t("admin.userChannels.selectedCount", { selected: usesAllChannels ? channels.length : channelIds.length, total: channels.length })}
                                                 </div>
                                             </div>
                                             <div className="flex gap-2">
                                                 <Button size="small" icon={<CheckSquare className="size-3.5" />} disabled={usesAllChannels || !channels.length} onClick={() => setChannelIds(channels.map((channel) => channel.id))}>
-                                                    全选
+                                                    {t("admin.userChannels.selectAll")}
                                                 </Button>
                                                 <Button size="small" icon={<Square className="size-3.5" />} disabled={usesAllChannels || !channelIds.length} onClick={() => setChannelIds([])}>
-                                                    清空
+                                                    {t("admin.userChannels.clear")}
                                                 </Button>
                                             </div>
                                         </div>
@@ -175,13 +177,13 @@ export function AdminUserChannelsPanel() {
                                                                         {capability}
                                                                     </Tag>
                                                                 ))}
-                                                                <Tag className="m-0">{channel.models.length} 个模型</Tag>
+                                                                <Tag className="m-0">{t("admin.userChannels.modelCount", { count: channel.models.length })}</Tag>
                                                             </span>
                                                         </span>
                                                     </label>
                                                 ))
                                             ) : (
-                                                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="全局管理中还没有渠道" className="py-12" />
+                                                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("admin.userChannels.noChannels")} className="py-12" />
                                             )}
                                         </div>
                                     </div>
@@ -189,7 +191,7 @@ export function AdminUserChannelsPanel() {
                             </>
                         ) : (
                             <div className="flex min-h-80 items-center justify-center">
-                                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="请选择用户" />
+                                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("admin.userChannels.selectUser")} />
                             </div>
                         )}
                     </div>

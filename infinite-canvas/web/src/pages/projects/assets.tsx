@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { App, Button, Card, Empty, Form, Image, Input, Modal, Pagination, Select, Space, Spin, Tag, Typography } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { saveAs } from "file-saver";
 
 import {
@@ -31,6 +32,7 @@ type AssetFormValues = {
 const PAGE_SIZE = 12;
 
 export default function ProjectAssetsPage() {
+    const { t } = useTranslation();
     const { message } = App.useApp();
     const { projectId = "" } = useParams<{ projectId: string }>();
     const navigate = useNavigate();
@@ -110,16 +112,16 @@ export default function ProjectAssetsPage() {
             if (values.kind === "text") {
                 asset = { ...base, kind: "text", data: { content: (values.content || "").trim() } };
             } else if (values.kind === "image") {
-                if (!mediaDraft || !("dataUrl" in mediaDraft)) throw new Error("请选择图片");
+                if (!mediaDraft || !("dataUrl" in mediaDraft)) throw new Error(t("projects.assets.selectImage"));
                 asset = { ...base, kind: "image", data: mediaDraft };
             } else {
-                if (!mediaDraft || !("url" in mediaDraft)) throw new Error("请选择视频");
+                if (!mediaDraft || !("url" in mediaDraft)) throw new Error(t("projects.assets.selectVideo"));
                 asset = { ...base, kind: "video", data: mediaDraft };
             }
             if (editingAsset) await updateTeamProjectAsset(projectId, editingAsset.id, asset);
             else await createTeamProjectAsset(projectId, asset);
             await queryClient.invalidateQueries({ queryKey: ["team-project-assets", projectId] });
-            message.success(editingAsset ? "项目资产已更新" : "项目资产已添加");
+            message.success(editingAsset ? t("projects.assets.updated") : t("projects.assets.added"));
             setEditorOpen(false);
         } catch (error) {
             if (error instanceof Error && error.message) message.error(error.message);
@@ -140,11 +142,11 @@ export default function ProjectAssetsPage() {
                 setMediaDraft({ url: video.url, storageKey: video.storageKey, width: video.width || 0, height: video.height || 0, bytes: video.bytes, mimeType: video.mimeType });
                 form.setFieldValue("kind", "video");
             } else {
-                throw new Error("仅支持图片或视频文件");
+                throw new Error(t("projects.assets.unsupportedMedia"));
             }
             if (!form.getFieldValue("title")) form.setFieldValue("title", file.name);
         } catch (error) {
-            message.error(error instanceof Error ? error.message : "上传失败");
+            message.error(error instanceof Error ? error.message : t("projects.assets.uploadFailed"));
         }
     };
 
@@ -155,7 +157,7 @@ export default function ProjectAssetsPage() {
                 ? await getImageBlob(asset.data.storageKey)
                 : await getMediaBlob(asset.data.storageKey)
             : await fetch(asset.kind === "image" ? asset.data.dataUrl : asset.data.url).then((response) => (response.ok ? response.blob() : null));
-        if (!blob) return void message.error("下载失败");
+        if (!blob) return void message.error(t("assets.downloadFailed"));
         const ext = asset.data.mimeType.split("/")[1]?.split("+")[0] || (asset.kind === "video" ? "mp4" : "png");
         saveAs(blob, `${asset.title || "asset"}.${ext}`);
     };
@@ -167,9 +169,9 @@ export default function ProjectAssetsPage() {
             await deleteTeamProjectAsset(projectId, deletingAsset.id);
             await queryClient.invalidateQueries({ queryKey: ["team-project-assets", projectId] });
             setDeletingAsset(null);
-            message.success("项目资产已删除");
+            message.success(t("projects.assets.deleted"));
         } catch (error) {
-            message.error(error instanceof Error ? error.message : "删除失败");
+            message.error(error instanceof Error ? error.message : t("projects.assets.deleteFailed"));
         } finally {
             setDeleting(false);
         }
@@ -184,22 +186,22 @@ export default function ProjectAssetsPage() {
                 <header className="flex flex-wrap items-end justify-between gap-4 border-b border-stone-200 pb-5 dark:border-stone-800">
                     <div>
                         <Button type="text" icon={<ArrowLeft className="size-4" />} onClick={() => navigate(`/projects/${encodeURIComponent(projectId)}`)}>
-                            返回项目
+                            {t("projects.assets.backToProject")}
                         </Button>
-                        <h1 className="mt-3 text-3xl font-semibold">{teamProject?.title || "项目"} · 项目资产</h1>
-                        <p className="mt-2 text-sm text-stone-500">项目成员共享此素材库；个人“我的资产”不会出现在这里。</p>
+                        <h1 className="mt-3 text-3xl font-semibold">{t("projects.assets.heading", { project: teamProject?.title || t("projects.projectFallback") })}</h1>
+                        <p className="mt-2 text-sm text-stone-500">{t("projects.assets.description")}</p>
                     </div>
                     <Button type="primary" icon={<Plus className="size-4" />} onClick={openCreate}>
-                        添加项目资产
+                        {t("projects.assets.addAsset")}
                     </Button>
                 </header>
 
                 <div className="mt-6 flex flex-wrap items-center gap-3">
-                    <Input className="max-w-sm" prefix={<Search className="size-4 text-stone-400" />} allowClear placeholder="搜索项目资产" value={keyword} onChange={(event) => { setPage(1); setKeyword(event.target.value); }} />
+                    <Input className="max-w-sm" prefix={<Search className="size-4 text-stone-400" />} allowClear placeholder={t("canvas.assetPicker.searchProjectAssets")} value={keyword} onChange={(event) => { setPage(1); setKeyword(event.target.value); }} />
                     <Space wrap>
                         {(["all", "image", "video", "text"] as const).map((value) => (
                             <Tag.CheckableTag key={value} checked={kindFilter === value} onChange={() => { setPage(1); setKindFilter(value); }}>
-                                {value === "all" ? "全部" : value === "image" ? "图片" : value === "video" ? "视频" : "文本"}
+                                {value === "all" ? t("common.all") : t(`assets.kinds.${value}`)}
                             </Tag.CheckableTag>
                         ))}
                     </Space>
@@ -235,7 +237,7 @@ export default function ProjectAssetsPage() {
                                 <div className="p-4">
                                     <div className="flex items-start justify-between gap-2">
                                         <h2 className="line-clamp-1 text-sm font-semibold">{asset.title}</h2>
-                                        <Tag className="m-0">{asset.kind === "image" ? "图片" : asset.kind === "video" ? "视频" : "文本"}</Tag>
+                                        <Tag className="m-0">{t(`assets.kinds.${asset.kind}`)}</Tag>
                                     </div>
                                     <Typography.Paragraph type="secondary" ellipsis={{ rows: 2 }} className="!mb-0 !mt-2 !text-xs">
                                         {asset.kind === "text" ? asset.data.content : asset.source || asset.note || asset.data.mimeType}
@@ -244,35 +246,35 @@ export default function ProjectAssetsPage() {
                                         {(asset.tags || []).slice(0, 3).map((tag) => <Tag key={tag} className="m-0 text-[11px]">{tag}</Tag>)}
                                     </div>
                                     <div className="mt-4 flex gap-2">
-                                        {asset.kind !== "text" ? <Button size="small" icon={<Download className="size-3.5" />} onClick={() => void download(asset)}>下载</Button> : null}
-                                        <Button size="small" icon={<PencilLine className="size-3.5" />} onClick={() => openEdit(asset)}>编辑</Button>
-                                        <Button size="small" danger icon={<Trash2 className="size-3.5" />} onClick={() => setDeletingAsset(asset)}>删除</Button>
+                                        {asset.kind !== "text" ? <Button size="small" icon={<Download className="size-3.5" />} onClick={() => void download(asset)}>{t("common.download")}</Button> : null}
+                                        <Button size="small" icon={<PencilLine className="size-3.5" />} onClick={() => openEdit(asset)}>{t("common.edit")}</Button>
+                                        <Button size="small" danger icon={<Trash2 className="size-3.5" />} onClick={() => setDeletingAsset(asset)}>{t("common.delete")}</Button>
                                     </div>
                                 </div>
                             </Card>
                         ))}
                     </div>
                 ) : (
-                    <Empty className="py-24" description="这个项目还没有资产" />
+                    <Empty className="py-24" description={t("projects.assets.empty")} />
                 )}
 
                 {filtered.length > PAGE_SIZE ? <div className="mt-6 flex justify-center"><Pagination current={page} pageSize={PAGE_SIZE} total={filtered.length} onChange={setPage} showSizeChanger={false} /></div> : null}
             </div>
 
-            <Modal title={editingAsset ? "编辑项目资产" : "添加项目资产"} open={editorOpen} width={760} confirmLoading={saving} okText="保存" cancelText="取消" onOk={() => void save()} onCancel={() => setEditorOpen(false)}>
+            <Modal title={editingAsset ? t("projects.assets.editTitle") : t("projects.assets.addAsset")} open={editorOpen} width={760} confirmLoading={saving} okText={t("common.save")} cancelText={t("common.cancel")} onOk={() => void save()} onCancel={() => setEditorOpen(false)}>
                 <Form form={form} layout="vertical" requiredMark={false}>
                     <div className="grid gap-4 sm:grid-cols-2">
-                        <Form.Item label="资产类型" name="kind"><Select options={[{ value: "image", label: "图片" }, { value: "video", label: "视频" }, { value: "text", label: "文本" }]} disabled={Boolean(editingAsset)} /></Form.Item>
-                        <Form.Item label="标题" name="title" rules={[{ required: true, message: "请输入标题" }]}><Input /></Form.Item>
-                        <Form.Item label="来源" name="source"><Input placeholder="例如：项目拍摄、Canvas 生成" /></Form.Item>
-                        <Form.Item label="标签" name="tags"><Select mode="tags" tokenSeparators={[",", "，"]} /></Form.Item>
+                        <Form.Item label={t("projects.assets.assetKind")} name="kind"><Select options={[{ value: "image", label: t("assets.kinds.image") }, { value: "video", label: t("assets.kinds.video") }, { value: "text", label: t("assets.kinds.text") }]} disabled={Boolean(editingAsset)} /></Form.Item>
+                        <Form.Item label={t("assets.fields.title")} name="title" rules={[{ required: true, message: t("assets.fields.titleRequired") }]}><Input /></Form.Item>
+                        <Form.Item label={t("projects.assets.source")} name="source"><Input placeholder={t("projects.assets.sourcePlaceholder")} /></Form.Item>
+                        <Form.Item label={t("assets.fields.tags")} name="tags"><Select mode="tags" tokenSeparators={[",", "，"]} /></Form.Item>
                     </div>
-                    <Form.Item label="备注" name="note"><Input /></Form.Item>
-                    {kind === "text" ? <Form.Item label="文本内容" name="content" rules={[{ required: true, message: "请输入文本内容" }]}><Input.TextArea rows={7} /></Form.Item> : (
-                        <Form.Item label={kind === "video" ? "视频文件" : "图片文件"}>
+                    <Form.Item label={t("projects.assets.note")} name="note"><Input /></Form.Item>
+                    {kind === "text" ? <Form.Item label={t("assets.fields.textContent")} name="content" rules={[{ required: true, message: t("assets.fields.textRequired") }]}><Input.TextArea rows={7} /></Form.Item> : (
+                        <Form.Item label={kind === "video" ? t("projects.assets.videoFile") : t("projects.assets.imageFile")}>
                             <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-dashed border-stone-300 p-5 dark:border-stone-700">
                                 <Upload className="size-5" />
-                                <span className="text-sm">{mediaDraft ? "已选择媒体，点击可替换" : "点击上传图片或视频"}</span>
+                                <span className="text-sm">{mediaDraft ? t("projects.assets.mediaSelected") : t("projects.assets.clickUpload")}</span>
                                 <input type="file" accept="image/*,video/*" className="hidden" onChange={(event) => { void upload(event.target.files?.[0]); event.target.value = ""; }} />
                             </label>
                             {mediaDraft ? <p className="mt-2 text-xs text-stone-500">{mediaDraft.width} × {mediaDraft.height} · {mediaDraft.mimeType}</p> : null}
@@ -281,8 +283,8 @@ export default function ProjectAssetsPage() {
                 </Form>
             </Modal>
 
-            <Modal title="删除项目资产" open={Boolean(deletingAsset)} okText="删除" cancelText="取消" confirmLoading={deleting} okButtonProps={{ danger: true }} onOk={() => void remove()} onCancel={() => setDeletingAsset(null)}>
-                确定删除“{deletingAsset?.title}”？项目成员将无法继续访问。
+            <Modal title={t("projects.assets.deleteTitle")} open={Boolean(deletingAsset)} okText={t("common.delete")} cancelText={t("common.cancel")} confirmLoading={deleting} okButtonProps={{ danger: true }} onOk={() => void remove()} onCancel={() => setDeletingAsset(null)}>
+                {t("projects.assets.deleteConfirm", { name: deletingAsset?.title })}
             </Modal>
         </main>
     );

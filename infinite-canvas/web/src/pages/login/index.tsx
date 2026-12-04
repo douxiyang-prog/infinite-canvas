@@ -2,6 +2,7 @@ import { LogIn } from "lucide-react";
 import { useEffect, useState } from "react";
 import { App, Button, Form, Input } from "antd";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 
 import { BrandLogo } from "@/components/layout/brand-logo";
 import { LoginNebulaBackground } from "./components/login-nebula-background";
@@ -16,6 +17,7 @@ type LoginValues = {
 
 export default function LoginPage() {
     const { message } = App.useApp();
+    const { t } = useTranslation();
     const navigate = useNavigate();
     const location = useLocation();
     const user = useUserStore((state) => state.user);
@@ -41,7 +43,7 @@ export default function LoginPage() {
             await login(values.username, values.password);
             navigate(from, { replace: true });
         } catch (error) {
-            message.error(error instanceof Error ? error.message : "登录失败");
+            message.error(error instanceof Error ? error.message : t("login.failed"));
         } finally {
             setSubmitting(false);
         }
@@ -71,18 +73,18 @@ export default function LoginPage() {
                     <div className="shrink-0" style={{ transform: `translate(${loginLogoOffsetX}px, ${loginLogoOffsetY}px)` }}>
                         <BrandLogo className="h-16 w-auto max-w-36" />
                     </div>
-                    <h1 className="min-w-0 break-words text-4xl font-semibold leading-none tracking-tight sm:text-5xl">{companyName || "无限画布"}</h1>
+                    <h1 className="min-w-0 break-words text-4xl font-semibold leading-none tracking-tight sm:text-5xl">{companyName || t("meta.title")}</h1>
                 </div>
 
                 <Form<LoginValues> className="relative" layout="vertical" requiredMark={false} onFinish={(values) => void submit(values)}>
-                    <Form.Item label="用户名" name="username" rules={[{ required: true, message: "请输入用户名" }]}>
+                    <Form.Item label={t("login.username")} name="username" rules={[{ required: true, message: t("login.usernameRequired") }]}>
                         <Input classNames={{ root: "!bg-white/50 dark:!bg-black/50", input: "bg-transparent" }} size="large" autoComplete="username" autoFocus />
                     </Form.Item>
-                    <Form.Item label="密码" name="password" rules={[{ required: true, message: "请输入密码" }]}>
+                    <Form.Item label={t("login.password")} name="password" rules={[{ required: true, message: t("login.passwordRequired") }]}>
                         <Input.Password classNames={{ root: "!bg-white/50 dark:!bg-black/50", input: "bg-transparent" }} size="large" autoComplete="current-password" />
                     </Form.Item>
                     <Button className="mt-2 w-full" type="primary" size="large" htmlType="submit" loading={submitting} icon={<LogIn className="size-4" />}>
-                        登录
+                        {t("login.submit")}
                     </Button>
                 </Form>
             </section>

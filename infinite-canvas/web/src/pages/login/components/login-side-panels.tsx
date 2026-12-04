@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
 
 const TIME_ZONE = "Asia/Shanghai";
 
@@ -18,6 +19,7 @@ function shanghaiDate(date: Date) {
 }
 
 export function LoginClockPanel() {
+    const { t } = useTranslation();
     const [now, setNow] = useState(() => new Date());
 
     useEffect(() => {
@@ -35,7 +37,7 @@ export function LoginClockPanel() {
         .split(":");
 
     return (
-        <aside className="relative z-10 hidden w-full max-w-[280px] xl:block" aria-label="当前上海时间">
+        <aside className="relative z-10 hidden w-full max-w-[280px] xl:block" aria-label={t("login.timeLabel")}>
             <style>{`
                 @keyframes login-flip-in {
                     0% { transform: perspective(700px) rotateX(0deg); }
@@ -75,6 +77,7 @@ function FlipCard({ value, flipKey }: { value: string; flipKey: string }) {
 }
 
 export function LoginCalendarPanel() {
+    const { i18n, t } = useTranslation();
     const [now, setNow] = useState(() => new Date());
 
     useEffect(() => {
@@ -83,12 +86,12 @@ export function LoginCalendarPanel() {
     }, []);
 
     const { year, month, day } = shanghaiDate(now);
-    const weekday = new Intl.DateTimeFormat("zh-CN", { timeZone: TIME_ZONE, weekday: "long" }).format(now);
+    const weekday = new Intl.DateTimeFormat(i18n.resolvedLanguage === "en-US" ? "en-US" : "zh-CN", { timeZone: TIME_ZONE, weekday: "long" }).format(now);
 
     return (
-        <aside className="relative z-10 hidden w-full max-w-[240px] rounded-2xl border border-slate-900/10 bg-white/25 p-5 backdrop-blur-md xl:block dark:border-white/[.08] dark:bg-white/[.018]" aria-label="本月日历">
+        <aside className="relative z-10 hidden w-full max-w-[240px] rounded-2xl border border-slate-900/10 bg-white/25 p-5 backdrop-blur-md xl:block dark:border-white/[.08] dark:bg-white/[.018]" aria-label={t("login.calendarLabel")}>
             <h2 className="text-[30px] font-light leading-none tracking-[-0.045em] text-slate-800 dark:text-white/90">
-                {year}年{month}月
+                {t("login.yearMonth", { year, month })}
             </h2>
             <div className="mt-7 flex items-end gap-3">
                 <span className="font-mono text-[62px] font-light leading-none tracking-[-0.07em] text-cyan-600 tabular-nums dark:text-cyan-200">

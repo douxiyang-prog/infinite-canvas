@@ -8,92 +8,50 @@ import { BrandLogo } from "@/components/layout/brand-logo";
 import { fetchAdminStorageConfig, fetchSetupStatus, completeStorageSetup, validateStorageSetup, type AdminStorageConfig, type SetupStatus, type StorageValidation } from "@/services/api/setup";
 import { useUserStore } from "@/stores/use-user-store";
 
-const copy = {
-    "zh-CN": {
-        title: "初始化无限画布",
-        subtitle: "完成服务端存储配置后即可开始使用。",
-        steps: ["环境检查", "存储位置", "默认策略", "完成"],
-        environmentTitle: "环境检查",
-        environmentDescription: "确认数据库、管理员和文件存储服务已经就绪。",
-        database: "MySQL 数据库",
-        admin: "管理员账户",
-        storage: "文件存储",
-        ready: "已就绪",
-        pending: "待配置",
-        pathTitle: "存储位置",
-        pathDescription: "填写 API 容器内可访问的绝对路径。该目录将保存画布 JSON、输入素材和生成结果。",
-        path: "SMB 存储路径",
-        pathPlaceholder: "/mnt/smb/infinite-canvas",
-        allowedRoots: "允许的根目录",
-        validate: "检测路径",
-        pathRequired: "请先填写并检测存储路径",
-        writable: "可读写",
-        mounted: "独立挂载",
-        exists: "目录存在",
-        marker: "目录可初始化",
-        policyTitle: "默认策略",
-        policyDescription: "这些参数以后可以在全局配置中调整。",
-        maxUpload: "单文件上限",
-        autosave: "自动保存间隔",
-        retention: "回收站保留",
-        initialize: "初始化存储",
-        completeTitle: "初始化完成",
-        completeDescription: "服务端存储已经就绪，现在可以进入画布。",
-        enter: "进入主页",
-        next: "继续",
-        back: "上一步",
-        retry: "重试",
-        adminOnly: "只有管理员可以完成系统初始化。",
-        adminOnlyDescription: "请联系管理员登录并完成存储配置。",
-        alreadyReady: "系统已经完成初始化。",
-        error: "操作失败",
-        mb: "MB",
-        seconds: "秒",
-        days: "天",
-    },
-    "en-US": {
-        title: "Initialize Infinite Canvas",
-        subtitle: "Configure server storage before using the workspace.",
-        steps: ["Environment", "Storage", "Defaults", "Complete"],
-        environmentTitle: "Environment check",
-        environmentDescription: "Confirm that the database, administrator account, and file storage are ready.",
-        database: "MySQL database",
-        admin: "Administrator account",
-        storage: "File storage",
-        ready: "Ready",
-        pending: "Not configured",
-        pathTitle: "Storage location",
-        pathDescription: "Enter an absolute path visible inside the API container. Canvas JSON, input media, and generated results will be stored here.",
-        path: "SMB storage path",
-        pathPlaceholder: "/mnt/smb/infinite-canvas",
-        allowedRoots: "Allowed roots",
-        validate: "Check path",
-        pathRequired: "Check a storage path before continuing",
-        writable: "Read and write",
-        mounted: "Mounted volume",
-        exists: "Directory exists",
-        marker: "Ready for initialization",
-        policyTitle: "Default policies",
-        policyDescription: "These values can be changed later in global settings.",
-        maxUpload: "File size limit",
-        autosave: "Autosave interval",
-        retention: "Trash retention",
-        initialize: "Initialize storage",
-        completeTitle: "Initialization complete",
-        completeDescription: "Server storage is ready. You can now open the workspace.",
-        enter: "Enter workspace",
-        next: "Continue",
-        back: "Back",
-        retry: "Retry",
-        adminOnly: "Only an administrator can initialize the system.",
-        adminOnlyDescription: "Ask an administrator to sign in and configure storage.",
-        alreadyReady: "The system has already been initialized.",
-        error: "Operation failed",
-        mb: "MB",
-        seconds: "seconds",
-        days: "days",
-    },
-} as const;
+function setupCopy(t: (key: string) => string) {
+    return {
+        title: t("setup.title"),
+        subtitle: t("setup.subtitle"),
+        steps: [t("setup.steps.environment"), t("setup.steps.storage"), t("setup.steps.defaults"), t("setup.steps.complete")],
+        environmentTitle: t("setup.environmentTitle"),
+        environmentDescription: t("setup.environmentDescription"),
+        database: t("setup.database"),
+        admin: t("setup.admin"),
+        storage: t("setup.storage"),
+        ready: t("setup.ready"),
+        pending: t("setup.pending"),
+        pathTitle: t("setup.pathTitle"),
+        pathDescription: t("setup.pathDescription"),
+        path: t("setup.path"),
+        pathPlaceholder: t("setup.pathPlaceholder"),
+        allowedRoots: t("setup.allowedRoots"),
+        validate: t("setup.validate"),
+        pathRequired: t("setup.pathRequired"),
+        writable: t("setup.writable"),
+        mounted: t("setup.mounted"),
+        exists: t("setup.exists"),
+        marker: t("setup.marker"),
+        policyTitle: t("setup.policyTitle"),
+        policyDescription: t("setup.policyDescription"),
+        maxUpload: t("setup.maxUpload"),
+        autosave: t("setup.autosave"),
+        retention: t("setup.retention"),
+        initialize: t("setup.initialize"),
+        completeTitle: t("setup.completeTitle"),
+        completeDescription: t("setup.completeDescription"),
+        enter: t("setup.enter"),
+        next: t("setup.next"),
+        back: t("setup.back"),
+        retry: t("setup.retry"),
+        adminOnly: t("setup.adminOnly"),
+        adminOnlyDescription: t("setup.adminOnlyDescription"),
+        alreadyReady: t("setup.alreadyReady"),
+        error: t("setup.error"),
+        mb: t("setup.mb"),
+        seconds: t("setup.seconds"),
+        days: t("setup.days"),
+    };
+}
 
 function StatusRow({ icon, label, ready, readyLabel, pendingLabel }: { icon: ReactNode; label: string; ready: boolean; readyLabel: string; pendingLabel: string }) {
     return (
@@ -119,9 +77,8 @@ function CheckRow({ ok, label }: { ok: boolean; label: string }) {
 }
 
 export default function SetupPage() {
-    const { i18n } = useTranslation();
-    const language = i18n.resolvedLanguage === "en-US" ? "en-US" : "zh-CN";
-    const text = copy[language];
+    const { t } = useTranslation();
+    const text = setupCopy(t);
     const navigate = useNavigate();
     const { message } = App.useApp();
     const user = useUserStore((state) => state.user);
@@ -165,7 +122,7 @@ export default function SetupPage() {
         return () => {
             active = false;
         };
-    }, [isAdmin, revision, text.error]);
+    }, [isAdmin, revision, t]);
 
     const statusItems = useMemo(
         () => [
@@ -173,7 +130,7 @@ export default function SetupPage() {
             { icon: <ShieldCheck className="size-4" />, label: text.admin, ready: Boolean(status?.adminReady) },
             { icon: <HardDrive className="size-4" />, label: text.storage, ready: Boolean(status?.storageReady) },
         ],
-        [status, text.admin, text.database, text.storage],
+        [status, t],
     );
 
     const validate = async () => {

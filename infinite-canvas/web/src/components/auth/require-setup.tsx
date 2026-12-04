@@ -1,10 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Button, Result, Spin } from "antd";
 import { Navigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 
 import { fetchSetupStatus, type SetupStatus } from "@/services/api/setup";
 
 export function RequireSetup({ children }: { children: ReactNode }) {
+    const { t } = useTranslation();
     const [status, setStatus] = useState<SetupStatus | null>(null);
     const [error, setError] = useState("");
     const [revision, setRevision] = useState(0);
@@ -17,7 +19,7 @@ export function RequireSetup({ children }: { children: ReactNode }) {
                 if (active) setStatus(next);
             })
             .catch((reason) => {
-                if (active) setError(reason instanceof Error ? reason.message : "无法读取初始化状态");
+                if (active) setError(reason instanceof Error ? reason.message : t("setup.readFailed"));
             });
         return () => {
             active = false;
@@ -28,9 +30,9 @@ export function RequireSetup({ children }: { children: ReactNode }) {
         return (
             <Result
                 status="error"
-                title="无法读取系统初始化状态"
+                title={t("setup.readFailedTitle")}
                 subTitle={error}
-                extra={<Button onClick={() => setRevision((value) => value + 1)}>重试</Button>}
+                extra={<Button onClick={() => setRevision((value) => value + 1)}>{t("common.retry")}</Button>}
             />
         );
     }

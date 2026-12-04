@@ -100,7 +100,7 @@ export default function CanvasPage() {
                             {t("canvas.import")}
                         </Button>
                         <Button disabled={!hydrated} type="primary" icon={<Plus className="size-4" />} onClick={createPersonalCanvas}>
-                            新建个人画布
+                            {t("canvas.newPersonalCanvas")}
                         </Button>
                     </div>
                 </header>
@@ -118,7 +118,7 @@ export default function CanvasPage() {
                         <h2 className="text-xl font-medium">{t("canvas.empty")}</h2>
                         <p className="mt-3 text-sm text-stone-500">{t("canvas.emptyDescription")}</p>
                         <Button type="primary" className="mt-6" icon={<Plus className="size-4" />} onClick={createPersonalCanvas}>
-                            新建个人画布
+                            {t("canvas.newPersonalCanvas")}
                         </Button>
                     </section>
                 )}

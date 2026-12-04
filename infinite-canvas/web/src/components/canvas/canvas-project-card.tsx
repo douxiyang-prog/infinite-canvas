@@ -60,7 +60,7 @@ export function CanvasProjectCard({ project, selectable = true }: { project: Can
                         }}
                     >
                         <h2 className="truncate text-xl font-semibold">{project.title}</h2>
-                        {project.scope === "project" ? <p className="mt-1 truncate text-xs text-stone-500">项目：{project.teamProjectTitle}</p> : null}
+                        {project.scope === "project" ? <p className="mt-1 truncate text-xs text-stone-500">{t("common.projectLabel", { name: project.teamProjectTitle })}</p> : null}
                         <p className="mt-3 text-sm leading-6 text-stone-600 dark:text-stone-400">{t("canvas.project.stats", { nodes: project.nodes.length, connections: project.connections.length })}</p>
                     </button>
                 )}

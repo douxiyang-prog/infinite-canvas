@@ -8,7 +8,7 @@ import { buildRelightPrompt } from "@/lib/canvas/canvas-generation-helpers";
 import { useThemeStore } from "@/stores/use-theme-store";
 import type { AiConfig } from "@/stores/use-config-store";
 import type { CanvasImageRelightParams } from "@/types/canvas";
-import { createPromptPreset, type LightingPromptPreset } from "@/services/api/prompt-presets";
+import { createPromptPreset, promptPresetDisplayName, type LightingPromptPreset } from "@/services/api/prompt-presets";
 import { usePromptPresetStore } from "@/stores/use-prompt-preset-store";
 
 export const defaultRelightParams: CanvasImageRelightParams = {
@@ -294,7 +294,7 @@ export function CanvasNodeRelightDialog({
                                 <div className="grid grid-cols-3 gap-2">
                                     {presets.map((preset) => (
                                         <Button key={preset.id} size="small" onClick={() => applyPreset(preset)}>
-                                            {preset.name}
+                                            {promptPresetDisplayName(preset)}
                                         </Button>
                                     ))}
                                 </div>
@@ -380,7 +380,7 @@ export function CanvasNodeRelightDialog({
                         <div className="mt-5 space-y-3 border-t pt-4" style={{ borderColor: theme.node.stroke }}>
                             {savingPreset ? (
                                 <div className="flex gap-2">
-                                    <Input size="small" value={presetName} onChange={(event) => setPresetName(event.target.value)} placeholder="输入光照预设名称" />
+                                    <Input size="small" value={presetName} onChange={(event) => setPresetName(event.target.value)} placeholder={t("canvas.editors.relightPresetNamePlaceholder")} />
                                     <Button
                                         size="small"
                                         onClick={() => {
@@ -390,10 +390,10 @@ export function CanvasNodeRelightDialog({
                                             setActivePresetId(preset.id);
                                             setPresetName("");
                                             setSavingPreset(false);
-                                            message.success("光照预设已保存到全局配置");
+                                            message.success(t("canvas.editors.relightPresetSaved"));
                                         }}
                                     >
-                                        保存
+                                        {t("common.save")}
                                     </Button>
                                 </div>
                             ) : null}
@@ -401,7 +401,7 @@ export function CanvasNodeRelightDialog({
                                 <span className="text-xs opacity-45">{t("canvas.editors.relightDragHint")}</span>
                                 <div className="flex items-center gap-2">
                                     <Button size="small" onClick={() => setSavingPreset((current) => !current)}>
-                                        保存为预设
+                                        {t("canvas.editors.saveAsPreset")}
                                     </Button>
                                     <Button
                                         type="primary"
@@ -411,7 +411,7 @@ export function CanvasNodeRelightDialog({
                                             onConfirm(params, preset?.prompt || buildRelightPrompt(params), preset?.id);
                                         }}
                                     >
-                                        应用光照
+                                        {t("canvas.editors.relightApply")}
                                     </Button>
                                 </div>
                             </div>

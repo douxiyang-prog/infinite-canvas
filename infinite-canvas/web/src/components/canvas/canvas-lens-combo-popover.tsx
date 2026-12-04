@@ -7,7 +7,7 @@ import { App, Input } from "antd";
 import { APERTURE_OPTIONS, CAMERA_OPTIONS, DEFAULT_LENS_COMBO, FOCAL_LENGTH_OPTIONS, LENS_OPTIONS, apertureCue, cameraOption, focalLengthCue, lensOption } from "@/constant/lens-combo";
 import { canvasThemes, type CanvasTheme } from "@/lib/canvas-theme";
 import { buildLensComboPrompt, lensComboSummary } from "@/lib/canvas/canvas-lens-combo";
-import { createPromptPreset, type LensPromptPreset } from "@/services/api/prompt-presets";
+import { createPromptPreset, promptPresetDisplayName, type LensPromptPreset } from "@/services/api/prompt-presets";
 import { usePromptPresetStore } from "@/stores/use-prompt-preset-store";
 import { useThemeStore } from "@/stores/use-theme-store";
 import type { CanvasLensCombo } from "@/types/canvas";
@@ -150,7 +150,7 @@ export function CanvasLensComboPanel({ value, onApply, onClose, theme: themeOver
                                     setActivePresetId(preset.id);
                                 }}
                             >
-                                {preset.name}
+                                {promptPresetDisplayName(preset)}
                             </button>
                         ))}
                     </div>
@@ -242,7 +242,7 @@ export function CanvasLensComboPanel({ value, onApply, onClose, theme: themeOver
                         </button>
                     ) : null}
                     <button type="button" className="h-9 rounded-full px-3 text-xs transition hover:bg-black/5 dark:hover:bg-white/10" onClick={() => setSavingPreset((current) => !current)}>
-                        保存为预设
+                        {t("canvas.editors.saveAsPreset")}
                     </button>
                     <button
                         type="button"
@@ -257,7 +257,7 @@ export function CanvasLensComboPanel({ value, onApply, onClose, theme: themeOver
             </div>
             {savingPreset ? (
                 <div className="flex items-center gap-2 border-t px-5 py-3" style={{ borderColor: theme.toolbar.border }}>
-                    <Input size="small" value={presetName} onChange={(event) => setPresetName(event.target.value)} placeholder="输入镜头预设名称" />
+                    <Input size="small" value={presetName} onChange={(event) => setPresetName(event.target.value)} placeholder={t("canvas.editors.lensCombo.presetNamePlaceholder")} />
                     <button
                         type="button"
                         className="h-7 shrink-0 rounded-full px-3 text-xs"
@@ -265,12 +265,12 @@ export function CanvasLensComboPanel({ value, onApply, onClose, theme: themeOver
                         onClick={() => {
                             if (!presetName.trim()) return;
                             savePreset(createPromptPreset({ category: "lens", name: presetName, params: draft, prompt: buildLensComboPrompt(draft), builtIn: false }));
-                            message.success("镜头预设已保存到全局配置");
+                            message.success(t("canvas.editors.lensCombo.presetSaved"));
                             setPresetName("");
                             setSavingPreset(false);
                         }}
                     >
-                        保存
+                        {t("common.save")}
                     </button>
                 </div>
             ) : null}

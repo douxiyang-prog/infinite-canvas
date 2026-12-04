@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { ModelPicker } from "@/components/model-picker";
 import { readImageMeta } from "@/lib/image-utils";
 import { getDefaultLayerOutputCount, getLayerDecompositionLimit, supportsLayerOutputLimit } from "@/lib/canvas/canvas-layer-decomposition";
-import { createPromptPreset, type LayerSplitPromptPreset } from "@/services/api/prompt-presets";
+import { createPromptPreset, promptPresetDisplayName, type LayerSplitPromptPreset } from "@/services/api/prompt-presets";
 import { selectableModelsByCapability, type AiConfig } from "@/stores/use-config-store";
 import { usePromptPresetStore } from "@/stores/use-prompt-preset-store";
 import { NewApiGenerationCost } from "./new-api-generation-cost";
@@ -319,7 +319,7 @@ export function CanvasNodeLayerDecompositionDialog({
                                 <div className="grid grid-cols-2 gap-2">
                                     {presets.map((preset) => (
                                         <Button key={preset.id} size="small" type={activePresetId === preset.id ? "primary" : "default"} onClick={() => applyPreset(preset)}>
-                                            {preset.name}
+                                            {promptPresetDisplayName(preset)}
                                         </Button>
                                     ))}
                                 </div>

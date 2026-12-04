@@ -1,5 +1,6 @@
 import { nanoid } from "nanoid";
 
+import i18n from "@/i18n";
 import { DEFAULT_LENS_COMBO } from "@/constant/lens-combo";
 import { buildLensComboPrompt } from "@/lib/canvas/canvas-lens-combo";
 import { buildRelightPrompt } from "@/lib/canvas/canvas-generation-helpers";
@@ -88,7 +89,7 @@ export function createPromptPreset(preset?: Partial<PromptPreset>): PromptPreset
         };
         return {
             id: preset.id || nanoid(),
-            name: preset.name?.trim() || "自定义图层拆分",
+            name: preset.name?.trim() || i18n.t("config.promptPresets.untitledLayerSplit"),
             category: "layerSplit",
             enabled: preset.enabled ?? true,
             builtIn: preset.builtIn ?? false,
@@ -98,10 +99,14 @@ export function createPromptPreset(preset?: Partial<PromptPreset>): PromptPreset
     }
     if (preset?.category === "lighting") {
         const params = (preset.params || lightingDefaults[0].params) as CanvasImageRelightParams;
-        return { id: preset.id || nanoid(), name: preset.name?.trim() || "自定义光照", category: "lighting", enabled: preset.enabled ?? true, builtIn: preset.builtIn ?? false, params, prompt: preset.prompt?.trim() || buildRelightPrompt(params) };
+        return { id: preset.id || nanoid(), name: preset.name?.trim() || i18n.t("config.promptPresets.untitledLighting"), category: "lighting", enabled: preset.enabled ?? true, builtIn: preset.builtIn ?? false, params, prompt: preset.prompt?.trim() || buildRelightPrompt(params) };
     }
     const params = (preset?.params || DEFAULT_LENS_COMBO) as CanvasLensCombo;
-    return { id: preset?.id || nanoid(), name: preset?.name?.trim() || "自定义镜头", category: "lens", enabled: preset?.enabled ?? true, builtIn: preset?.builtIn ?? false, params, prompt: preset?.prompt?.trim() || buildLensComboPrompt(params) };
+    return { id: preset?.id || nanoid(), name: preset?.name?.trim() || i18n.t("config.promptPresets.untitledLens"), category: "lens", enabled: preset?.enabled ?? true, builtIn: preset?.builtIn ?? false, params, prompt: preset?.prompt?.trim() || buildLensComboPrompt(params) };
+}
+
+export function promptPresetDisplayName(preset: PromptPreset) {
+    return preset.builtIn ? i18n.t(`config.promptPresets.builtInNames.${preset.id}`) : preset.name;
 }
 
 export function promptPresetSummary(preset: PromptPreset) {

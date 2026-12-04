@@ -1,3 +1,5 @@
+import i18n from "@/i18n";
+
 export type FileArea = "input" | "output";
 
 export type StoredServerFile = {
@@ -45,14 +47,14 @@ export async function uploadCanvasFile(input: Blob, options: { area?: FileArea; 
         body: form,
     });
     const data = (await response.json().catch(() => null)) as (StoredServerFile & { error?: string }) | null;
-    if (!response.ok) throw new Error(data?.error || `文件上传失败（${response.status}）`);
+    if (!response.ok) throw new Error(data?.error || i18n.t("common.fileUploadFailed", { status: response.status }));
     return data as StoredServerFile;
 }
 
 export async function createPublicFileUrl(storageKey: string) {
     const response = await fetch(`/api/files/public-url?storageKey=${encodeURIComponent(storageKey)}`, { credentials: "same-origin", cache: "no-store" });
     const data = (await response.json().catch(() => null)) as { url?: string; error?: string } | null;
-    if (!response.ok || !data?.url) throw new Error(data?.error || `公网文件地址获取失败（${response.status}）`);
+    if (!response.ok || !data?.url) throw new Error(data?.error || i18n.t("common.publicFileUrlFailed", { status: response.status }));
     return data.url;
 }
 
@@ -67,7 +69,7 @@ export async function fetchCanvasFileBlob(storageKey: string) {
     });
     if (!response.ok) {
         const data = (await response.json().catch(() => null)) as { error?: string } | null;
-        throw new Error(data?.error || `文件读取失败（${response.status}）`);
+        throw new Error(data?.error || i18n.t("common.fileReadFailed", { status: response.status }));
     }
     return response.blob();
 }

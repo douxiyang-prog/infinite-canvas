@@ -3,6 +3,7 @@ import { useState } from "react";
 import { App, Button, Form, Input, Modal, Popconfirm, Select, Space, Table, Tabs, Tag } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Navigate, useNavigate } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 
 import { createManagedUser, fetchUsers, updateManagedUser } from "@/services/api/users";
 import { useUserStore } from "@/stores/use-user-store";
@@ -31,6 +32,7 @@ export default function AdminUsersPage() {
 }
 
 export function AdminUsersPanel() {
+    const { t } = useTranslation();
     const { message } = App.useApp();
     const navigate = useNavigate();
     const queryClient = useQueryClient();
@@ -51,12 +53,12 @@ export function AdminUsersPanel() {
         setCreateSubmitting(true);
         try {
             await createManagedUser(values);
-            message.success("用户已创建");
+            message.success(t("admin.users.created"));
             setCreateOpen(false);
             createForm.resetFields();
             await refresh();
         } catch (error) {
-            message.error(error instanceof Error ? error.message : "创建用户失败");
+            message.error(error instanceof Error ? error.message : t("admin.users.createFailed"));
         } finally {
             setCreateSubmitting(false);
         }
@@ -65,20 +67,20 @@ export function AdminUsersPanel() {
     const toggleStatus = async (user: AuthUser) => {
         try {
             await updateManagedUser(user.id, { status: user.status === "active" ? "disabled" : "active" });
-            message.success(user.status === "active" ? "用户已停用" : "用户已启用");
+            message.success(user.status === "active" ? t("admin.users.disabled") : t("admin.users.enabled"));
             await refresh();
         } catch (error) {
-            message.error(error instanceof Error ? error.message : "更新用户失败");
+            message.error(error instanceof Error ? error.message : t("admin.users.updateFailed"));
         }
     };
 
     const changeRole = async (user: AuthUser, role: UserRole) => {
         try {
             await updateManagedUser(user.id, { role });
-            message.success("用户角色已更新");
+            message.success(t("admin.users.roleUpdated"));
             await refresh();
         } catch (error) {
-            message.error(error instanceof Error ? error.message : "更新角色失败");
+            message.error(error instanceof Error ? error.message : t("admin.users.roleUpdateFailed"));
         }
     };
 
@@ -87,7 +89,7 @@ export function AdminUsersPanel() {
         setPasswordSubmitting(true);
         try {
             await updateManagedUser(passwordUser.id, { password: values.password });
-            message.success("密码已重置");
+            message.success(t("admin.users.passwordReset"));
             if (passwordUser.id === currentUser?.id) {
                 clearSession();
                 navigate("/login", { replace: true });
@@ -96,7 +98,7 @@ export function AdminUsersPanel() {
             setPasswordUser(null);
             passwordForm.resetFields();
         } catch (error) {
-            message.error(error instanceof Error ? error.message : "重置密码失败");
+            message.error(error instanceof Error ? error.message : t("admin.users.passwordResetFailed"));
         } finally {
             setPasswordSubmitting(false);
         }
@@ -109,13 +111,13 @@ export function AdminUsersPanel() {
                     <div>
                         <h1 className="flex items-center gap-2 text-xl font-semibold text-stone-950 dark:text-stone-100">
                             <Shield className="size-5" />
-                            用户管理
+                            {t("admin.users.title")}
                         </h1>
-                        <p className="mt-1 text-sm text-stone-500">管理可登录无限画布的账号、角色和状态。</p>
+                        <p className="mt-1 text-sm text-stone-500">{t("admin.users.description")}</p>
                     </div>
                     {activeTab === "users" ? (
                         <Button type="primary" icon={<Plus className="size-4" />} onClick={() => setCreateOpen(true)}>
-                            新增用户
+                            {t("admin.users.addUser")}
                         </Button>
                     ) : null}
                 </div>
@@ -126,7 +128,7 @@ export function AdminUsersPanel() {
                     items={[
                         {
                             key: "users",
-                            label: "用户列表",
+                            label: t("admin.users.tabUsers"),
                             children: (
                                 <div className="overflow-hidden rounded-xl border border-stone-200 bg-background dark:border-stone-800">
                                     <Table<AuthUser>
@@ -137,7 +139,7 @@ export function AdminUsersPanel() {
                                         scroll={{ x: 980 }}
                                         columns={[
                                             {
-                                                title: "用户",
+                                                title: t("admin.users.colUser"),
                                                 key: "user",
                                                 width: 210,
                                                 render: (_, user) => (
@@ -153,7 +155,7 @@ export function AdminUsersPanel() {
                                                 ),
                                             },
                                             {
-                                                title: "角色",
+                                                title: t("admin.users.colRole"),
                                                 dataIndex: "role",
                                                 width: 130,
                                                 render: (role: UserRole, user) => (
@@ -163,51 +165,51 @@ export function AdminUsersPanel() {
                                                         disabled={user.id === currentUser?.id}
                                                         className="w-24"
                                                         options={[
-                                                            { value: "user", label: "用户" },
-                                                            { value: "admin", label: "管理员" },
+                                                            { value: "user", label: t("topNav.roleUser") },
+                                                            { value: "admin", label: t("topNav.roleAdmin") },
                                                         ]}
                                                         onChange={(value) => void changeRole(user, value)}
                                                     />
                                                 ),
                                             },
                                             {
-                                                title: "状态",
+                                                title: t("admin.users.colStatus"),
                                                 dataIndex: "status",
                                                 width: 100,
-                                                render: (status: AuthUser["status"]) => <Tag color={status === "active" ? "green" : "default"}>{status === "active" ? "启用" : "停用"}</Tag>,
+                                                render: (status: AuthUser["status"]) => <Tag color={status === "active" ? "green" : "default"}>{status === "active" ? t("admin.users.statusActive") : t("admin.users.statusDisabled")}</Tag>,
                                             },
                                             {
-                                                title: "最近登录",
+                                                title: t("admin.users.colLastLogin"),
                                                 dataIndex: "lastLoginAt",
                                                 width: 180,
-                                                render: (value: string | null) => (value ? new Date(value).toLocaleString() : "从未登录"),
+                                                render: (value: string | null) => (value ? new Date(value).toLocaleString() : t("admin.users.neverLoggedIn")),
                                             },
                                             {
-                                                title: "创建时间",
+                                                title: t("admin.users.colCreatedAt"),
                                                 dataIndex: "createdAt",
                                                 width: 180,
                                                 render: (value: string) => new Date(value).toLocaleString(),
                                             },
                                             {
-                                                title: "操作",
+                                                title: t("admin.users.colActions"),
                                                 key: "actions",
                                                 width: 280,
                                                 render: (_, user) => (
                                                     <Space size={4}>
                                                         <Button type="link" size="small" icon={<RadioTower className="size-3.5" />} onClick={() => navigate(`/admin/settings?tab=user-channels&user=${user.id}`)}>
-                                                            渠道配置
+                                                            {t("admin.users.channelAccess")}
                                                         </Button>
                                                         <Button type="link" size="small" icon={<KeyRound className="size-3.5" />} onClick={() => setPasswordUser(user)}>
-                                                            重置密码
+                                                            {t("admin.users.resetPassword")}
                                                         </Button>
                                                         <Popconfirm
-                                                            title={user.status === "active" ? "停用这个账号？" : "启用这个账号？"}
-                                                            description={user.status === "active" ? "该用户现有登录会话会立即失效。" : undefined}
+                                                            title={user.status === "active" ? t("admin.users.disableTitle") : t("admin.users.enableTitle")}
+                                                            description={user.status === "active" ? t("admin.users.disableDescription") : undefined}
                                                             onConfirm={() => void toggleStatus(user)}
                                                             disabled={user.id === currentUser?.id}
                                                         >
                                                             <Button type="link" size="small" danger={user.status === "active"} disabled={user.id === currentUser?.id}>
-                                                                {user.status === "active" ? "停用" : "启用"}
+                                                                {user.status === "active" ? t("admin.users.disable") : t("admin.users.enable")}
                                                             </Button>
                                                         </Popconfirm>
                                                     </Space>
@@ -220,7 +222,7 @@ export function AdminUsersPanel() {
                         },
                         {
                             key: "projects",
-                            label: "项目管理",
+                            label: t("admin.users.tabProjects"),
                             children: <AdminProjectManagement users={users} />,
                         },
                     ]}
@@ -229,9 +231,9 @@ export function AdminUsersPanel() {
 
             <Modal
                 open={createOpen}
-                title="新增用户"
-                okText="创建"
-                cancelText="取消"
+                title={t("admin.users.createTitle")}
+                okText={t("admin.users.createOk")}
+                cancelText={t("common.cancel")}
                 confirmLoading={createSubmitting}
                 onOk={() => createForm.submit()}
                 onCancel={() => {
@@ -240,27 +242,27 @@ export function AdminUsersPanel() {
                 }}
             >
                 <Form<CreateValues> form={createForm} layout="vertical" initialValues={{ role: "user" }} requiredMark={false} onFinish={(values) => void create(values)}>
-                    <Form.Item label="用户名" name="username" rules={[{ required: true, message: "请输入用户名" }]}>
+                    <Form.Item label={t("admin.users.username")} name="username" rules={[{ required: true, message: t("admin.users.usernameRequired") }]}>
                         <Input prefix={<UserRound className="size-4 text-stone-400" />} autoComplete="off" />
                     </Form.Item>
-                    <Form.Item label="显示名称" name="displayName" rules={[{ required: true, message: "请输入显示名称" }]}>
+                    <Form.Item label={t("admin.users.displayName")} name="displayName" rules={[{ required: true, message: t("admin.users.displayNameRequired") }]}>
                         <Input />
                     </Form.Item>
                     <Form.Item
-                        label="初始密码"
+                        label={t("admin.users.initialPassword")}
                         name="password"
                         rules={[
-                            { required: true, message: "请输入初始密码" },
-                            { min: 10, message: "密码至少 10 个字符" },
+                            { required: true, message: t("admin.users.initialPasswordRequired") },
+                            { min: 10, message: t("admin.users.passwordMin") },
                         ]}
                     >
                         <Input.Password autoComplete="new-password" />
                     </Form.Item>
-                    <Form.Item label="角色" name="role" rules={[{ required: true }]}>
+                    <Form.Item label={t("admin.users.roleLabel")} name="role" rules={[{ required: true }]}>
                         <Select
                             options={[
-                                { value: "user", label: "普通用户" },
-                                { value: "admin", label: "管理员" },
+                                { value: "user", label: t("admin.users.roleUserOption") },
+                                { value: "admin", label: t("topNav.roleAdmin") },
                             ]}
                         />
                     </Form.Item>
@@ -269,9 +271,9 @@ export function AdminUsersPanel() {
 
             <Modal
                 open={Boolean(passwordUser)}
-                title={passwordUser ? `重置 ${passwordUser.displayName} 的密码` : "重置密码"}
-                okText="重置"
-                cancelText="取消"
+                title={passwordUser ? t("admin.users.resetTitleFor", { name: passwordUser.displayName }) : t("admin.users.resetPassword")}
+                okText={t("admin.users.resetOk")}
+                cancelText={t("common.cancel")}
                 confirmLoading={passwordSubmitting}
                 onOk={() => passwordForm.submit()}
                 onCancel={() => {
@@ -281,11 +283,11 @@ export function AdminUsersPanel() {
             >
                 <Form<PasswordValues> form={passwordForm} layout="vertical" requiredMark={false} onFinish={(values) => void resetPassword(values)}>
                     <Form.Item
-                        label="新密码"
+                        label={t("admin.users.newPassword")}
                         name="password"
                         rules={[
-                            { required: true, message: "请输入新密码" },
-                            { min: 10, message: "密码至少 10 个字符" },
+                            { required: true, message: t("admin.users.newPasswordRequired") },
+                            { min: 10, message: t("admin.users.passwordMin") },
                         ]}
                     >
                         <Input.Password autoComplete="new-password" />

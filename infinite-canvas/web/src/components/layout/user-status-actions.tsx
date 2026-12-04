@@ -44,13 +44,13 @@ export function UserStatusActions({ showConfig = true, variant = "default", onOp
                       <div className="min-w-40 py-1">
                           <div className="font-medium text-current">{user.displayName}</div>
                           <div className="mt-0.5 text-xs opacity-55">
-                              @{user.username} · {user.role === "admin" ? "管理员" : "用户"}
+                              @{user.username} · {user.role === "admin" ? t("topNav.roleAdmin") : t("topNav.roleUser")}
                           </div>
                       </div>
                   ),
               },
               { type: "divider" },
-              { key: "logout", icon: <LogOut className="size-4" />, label: "退出登录", onClick: () => void logout() },
+              { key: "logout", icon: <LogOut className="size-4" />, label: t("topNav.logout"), onClick: () => void logout() },
           ]
         : [];
 
@@ -63,7 +63,7 @@ export function UserStatusActions({ showConfig = true, variant = "default", onOp
                         type="button"
                         className="grid size-7 shrink-0 place-items-center rounded-full bg-stone-900 text-[11px] font-semibold text-white transition hover:opacity-80 dark:bg-stone-100 dark:text-stone-900"
                         style={variant === "canvas" ? { background: canvasTheme.node.text, color: canvasTheme.node.fill } : undefined}
-                        aria-label="账户菜单"
+                        aria-label={t("topNav.accountMenu")}
                         title={user.displayName}
                     >
                         {user.displayName.slice(0, 1).toUpperCase()}

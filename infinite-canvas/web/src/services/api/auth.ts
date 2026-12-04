@@ -1,3 +1,4 @@
+import i18n from "@/i18n";
 import type { AuthUser } from "@/types/user";
 
 export class ApiError extends Error {
@@ -24,7 +25,7 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
             window.dispatchEvent(new Event("session-replaced"));
         }
         const error = data && typeof data === "object" ? (data as { error?: string }).error : null;
-        throw new ApiError(response.status, error || `请求失败（${response.status}）`);
+        throw new ApiError(response.status, error || i18n.t("common.requestFailedWithStatus", { status: response.status }));
     }
     return data as T;
 }

@@ -22,8 +22,8 @@ type Props = {
 export function AssetPickerModal({ open, defaultTab = "my-assets", projectId, onInsert, onClose }: Props) {
     const { t } = useTranslation();
     const tabs = [
-        { key: "my-assets", label: "我的资产", children: <MyAssetsTab onInsert={onInsert} /> },
-        ...(projectId ? [{ key: "project-assets", label: "项目资产", children: <ProjectAssetsTab projectId={projectId} onInsert={onInsert} /> }] : []),
+        { key: "my-assets", label: t("assets.title"), children: <MyAssetsTab onInsert={onInsert} /> },
+        ...(projectId ? [{ key: "project-assets", label: t("canvas.nodeToolbar.projectAssets"), children: <ProjectAssetsTab projectId={projectId} onInsert={onInsert} /> }] : []),
     ];
     return (
         <Modal title={t("canvas.assetPicker.title")} open={open} onCancel={onClose} footer={null} width={860} destroyOnHidden styles={{ body: { padding: "0 24px 24px", minHeight: 480 } }}>
@@ -190,7 +190,7 @@ function ProjectAssetsTab({ projectId, onInsert }: { projectId: string; onInsert
                     className="w-56"
                     size="small"
                     prefix={<Search className="size-3.5 text-stone-400" />}
-                    placeholder="搜索项目资产"
+                    placeholder={t("canvas.assetPicker.searchProjectAssets")}
                     value={keyword}
                     allowClear
                     onChange={(event) => { setPage(1); setKeyword(event.target.value); }}
@@ -215,7 +215,7 @@ function ProjectAssetsTab({ projectId, onInsert }: { projectId: string; onInsert
                     ))}
                 </div>
             ) : (
-                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="这个项目还没有资产，请先到项目资产页添加" className="py-12" />
+                <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("canvas.assetPicker.projectEmpty")} className="py-12" />
             )}
             {filtered.length > PAGE_SIZE ? <div className="flex justify-center"><Pagination size="small" current={page} pageSize={PAGE_SIZE} total={filtered.length} onChange={setPage} showSizeChanger={false} /></div> : null}
         </div>

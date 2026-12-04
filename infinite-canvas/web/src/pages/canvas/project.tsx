@@ -2046,7 +2046,7 @@ function InfiniteCanvasPage() {
                 }
                 await addAsset(asset);
             };
-            const savedMessage = teamProjectId ? "已保存到项目资产" : t("common.addedToAssets");
+            const savedMessage = teamProjectId ? t("common.savedToProjectAssets") : t("common.addedToAssets");
             if (node.type === CanvasNodeType.Text) {
                 const content = node.metadata?.content?.trim();
                 if (!content) return message.error(t("canvas.projectPage.noTextToSave"));

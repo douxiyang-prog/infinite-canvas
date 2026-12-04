@@ -80,7 +80,7 @@ export default function ProjectDetailPage() {
     };
 
     if (!hydrated) {
-        return <main className="grid h-full place-items-center text-sm text-stone-500">正在加载项目...</main>;
+        return <main className="grid h-full place-items-center text-sm text-stone-500">{t("projects.loading")}</main>;
     }
 
     if (!teamProject) {
@@ -88,9 +88,9 @@ export default function ProjectDetailPage() {
             <main className="grid h-full place-items-center bg-background px-6 text-center text-stone-950 dark:text-stone-100">
                 <div>
                     <FolderKanban className="mx-auto size-10 text-stone-400" />
-                    <h1 className="mt-4 text-xl font-semibold">项目不存在或无权访问</h1>
+                    <h1 className="mt-4 text-xl font-semibold">{t("projects.notFoundTitle")}</h1>
                     <Button className="mt-5" icon={<ArrowLeft className="size-4" />} onClick={() => navigate("/projects")}>
-                        返回项目列表
+                        {t("projects.backToList")}
                     </Button>
                 </div>
             </main>
@@ -104,7 +104,7 @@ export default function ProjectDetailPage() {
             <div className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-6 py-8">
                 <div>
                     <Button type="text" icon={<ArrowLeft className="size-4" />} onClick={() => navigate("/projects")}>
-                        返回项目列表
+                        {t("projects.backToList")}
                     </Button>
                 </div>
                 <header className="border-b border-stone-200 pb-6 dark:border-stone-800">
@@ -112,14 +112,14 @@ export default function ProjectDetailPage() {
                         <FolderKanban className="size-7" />
                         {teamProject.title}
                     </h1>
-                    <p className="mt-2 text-sm text-stone-500">{teamProject.description || "暂无项目描述"}</p>
+                    <p className="mt-2 text-sm text-stone-500">{teamProject.description || t("projects.noDescription")}</p>
                     <p className="mt-2 flex items-center gap-1.5 text-xs text-stone-400">
                         <UsersRound className="size-3.5" />
-                        {teamProject.members.map((member) => member.displayName).join("、") || "暂无成员"}
+                        {teamProject.members.map((member) => member.displayName).join(t("projects.memberSeparator")) || t("projects.noMembers")}
                     </p>
                     <div className="mt-5 flex flex-wrap gap-2">
                         <Button icon={<Images className="size-4" />} onClick={() => navigate(`/projects/${encodeURIComponent(teamProject.id)}/assets`)}>
-                            项目资产
+                            {t("projects.assets.title")}
                         </Button>
                         <Button icon={<Upload className="size-4" />} onClick={() => selectImportTarget()}>
                             {t("projectPage.importCanvas")}
@@ -138,7 +138,7 @@ export default function ProjectDetailPage() {
                     </div>
                 ) : (
                     <div className="flex min-h-28 items-center justify-center rounded-xl border border-dashed border-stone-200 text-sm text-stone-500 dark:border-stone-800">
-                        当前项目还没有无场次画布
+                        {t("projects.noUnscenedCanvases")}
                     </div>
                 )}
 
@@ -173,7 +173,7 @@ export default function ProjectDetailPage() {
                                 </div>
                             ) : expanded ? (
                                 <div className="flex min-h-28 items-center justify-center rounded-xl border border-dashed border-stone-200 text-sm text-stone-500 dark:border-stone-800">
-                                    这个场次还没有画布
+                                    {t("projects.emptyScene")}
                                 </div>
                             ) : null}
                         </section>

@@ -319,7 +319,7 @@ export function CanvasNodeInfoModal({ node, open, onClose }: { node: CanvasNodeD
                                         : node.type === CanvasNodeType.Config
                                           ? t("canvas.configNode.title")
                                           : [CanvasNodeType.Image, CanvasNodeType.Video, CanvasNodeType.Audio, CanvasNodeType.Text].includes(node.type as CanvasNodeType)
-                                            ? t(`assets.kinds.${node.type}`)
+                                            ? t(`canvas.nodeTypes.${node.type}`)
                                             : getNodeDefinition(node.type)?.title || node.type
                                 }
                             />

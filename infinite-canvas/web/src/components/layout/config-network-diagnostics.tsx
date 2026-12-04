@@ -3,6 +3,7 @@ import { Activity, LoaderCircle, Play } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import i18n from "@/i18n";
 import { buildApiUrl, normalizeLocalProxyUrl, resolveModelChannel, useConfigStore, withLocalProxy } from "@/stores/use-config-store";
 
 type CheckStatus = "success" | "error";
@@ -57,8 +58,8 @@ function apiMessage(body: unknown, fallback = "") {
 }
 
 function networkError(error: unknown) {
-    if (error instanceof DOMException && error.name === "AbortError") return "请求超时";
-    if (error instanceof TypeError) return `${error.message || "网络请求失败"}（可能是服务未启动、DNS、跨域或内网穿透异常）`;
+    if (error instanceof DOMException && error.name === "AbortError") return i18n.t("config.diagnostics.requestTimeout");
+    if (error instanceof TypeError) return i18n.t("config.diagnostics.networkError", { message: error.message || i18n.t("config.diagnostics.networkRequestFailed") });
     return error instanceof Error ? error.message : String(error);
 }
 
@@ -111,7 +112,7 @@ function resultFromProbe(id: string, label: string, result: ProbeResult, extra?:
                 : `HTTP ${result.httpStatus}`
             : result.error
               ? networkError(result.error)
-              : `HTTP ${result.httpStatus ?? "?"}: ${apiMessage(result.body, result.bodyText.slice(0, 500) || "请求失败")}`;
+              : `HTTP ${result.httpStatus ?? "?"}: ${apiMessage(result.body, result.bodyText.slice(0, 500) || i18n.t("config.diagnostics.requestFailed"))}`;
     return {
         id,
         label,
