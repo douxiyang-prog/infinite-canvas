@@ -25,7 +25,21 @@ export function createCgtwRouter() {
         if (!/^[\w-]+$/.test(db)) throw new CgtwError(400, "缺少项目数据库名");
         return db;
     };
-    const sessionInfo = () => ({ ok: true, loggedIn: !!client.session, name: client.session?.name || "", server: client.session?.server || "", mode: client.session?.mode || "" });
+    const sessionInfo = () => {
+        const session = client.session;
+        const user = session?.user ?? null;
+        // 任务范围：mine = 锁定只看自己的任务；all = 不显示切换、直接看全部；toggle = 可切换
+        const scope = session?.mode === "robot" && !user ? "all" : user && user.role !== "admin" ? "mine" : "toggle";
+        return {
+            ok: true,
+            loggedIn: !!session,
+            name: session?.name || "",
+            server: session?.server || "",
+            mode: session?.mode || "",
+            isAdmin: user ? user.role === "admin" : undefined,
+            scope,
+        };
+    };
 
     router.get("/session", (_req, res) => res.json(sessionInfo()));
     router.post("/login", wrap(async (req, res) => {

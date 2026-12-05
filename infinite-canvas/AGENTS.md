@@ -44,6 +44,7 @@
 - 全局 CSS 只放基础变量、全局重置、跨页面通用样式和少量第三方组件必要覆盖；不要在 `globals.css` 堆页面私有样式。
 - 代码尽量短小直接，少拆不必要组件，少做多层 props 传递，避免为了抽象堆出更多代码。
 - 前端业务数据需要浏览器本地持久化时，默认使用 `localforage`；`localStorage` 只用于极小的简单配置，不要用来保存业务列表、生成记录、图片、base64 或大 JSON。
+- 新增或修改界面文案后，使用 [canvas-i18n-check skill](../.github/skills/canvas-i18n-check/SKILL.md) 检查中英文 key 覆盖和硬编码中文；用户明确说先不动的模块（当前为 CGTW）不要求翻译。
 
 ## 画布 UI 规范
 

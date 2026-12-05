@@ -2,6 +2,8 @@
 
 ## Unreleased
 
++ [新增] CGTW 支持免登录自动连接：打开 CGTW 页面时先读本机客户端登录态，失败则读取 master（CGTeamWork Toolkit）配置里的机器人账号直接登录 api.php，不需要输入账号密码；同时用当前画布登录用户名免密映射门户身份，vendor 自动只看自己的任务、项目按 project_access 过滤，未匹配到门户用户时以机器人身份看全部任务。
++ [新增] CGTW 连接面板新增“门户登录”模式（同 cgtwq-master）：使用 KJ Pipeline 门户账号验证，Agent 读取配置的 CGTW 机器人账号登录 api.php，不依赖 CGTW 客户端；vendor 项目列表按门户 project_access 过滤、只显示 cgtw_artist 关联的任务，admin 不受限，登录态过期自动用机器人账号重登。原有“本机客户端 / 账号密码”登录保留，可在面板切换；机器人账号和门户数据库连接配置在 `~/.infinite-canvas/cgtw-settings.json`（支持 `masterConfigPath` 直接复用 master 的 config.json）。
 + [调整] 补齐中英文国际化：登录页、全局设置、品牌设置、用户/渠道/项目管理、项目资产、初始化向导、画布预设、WebDAV 同步提示、文件与请求错误等界面文案统一接入 i18n；CGTW 相关页面暂未处理。
 + [新增] 画布提示词面板右上角新增“字号”步进控件，可调整提示词输入框文字大小（12–24px），选择保存在本地并应用于后续提示词。
 + [新增] 顶部额度徽标和画布费用预估支持 New API 自定义货币：读取后台的货币符号与汇率，余额、渠道列表和预估费用统一显示为“积分”等单位，不再固定显示 ¥。

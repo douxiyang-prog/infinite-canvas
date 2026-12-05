@@ -16,8 +16,25 @@ CGTW（CGTeamwork）只读接口，挂在 Canvas Agent 的 `/cgtw` 下，供画�
 
 ## 登录方式
 
-- **本机 CGTW 客户端登录态（优先）**：读取本机 CGTW 客户端 WebSocket（默认 `ws://127.0.0.1:64999`，可用环境变量 `CGTW_CLIENT_PORT` 修改）里的 token，不需要密码，要求客户端已启动并登录。
+- **自动登录（默认，无需输入）**：网页打开 CGTW 页面时自动尝试——先读本机 CGTW 客户端登录态，失败则用 CGTW 机器人账号登录 `api.php`（凭据读取 master 配置或 cgtw-settings.json，见下）。自动登录同时用当前画布登录用户名免密查询 `portal_users`：查到就按门户身份过滤项目和"我的任务"，查不到则以机器人身份看全部任务。用户主动退出后本次浏览不再自动登录。
+- **本机 CGTW 客户端登录态**：读取本机 CGTW 客户端 WebSocket（默认 `ws://127.0.0.1:64999`，可用环境变量 `CGTW_CLIENT_PORT` 修改）里的 token，不需要密码，要求客户端已启动并登录。
 - **账号密码**：向 CGTW `api.php` 登录，密码只保存在 Agent 内存中，不落盘。
+- **门户登录（cgtwq-master 模式）**：网页提交 KJ Pipeline 门户账号密码，Agent 验 `kj_pipeline.portal_users`（明文比对，同 cgtwq-master 的 mysql_auth）并读 `project_access`，再用配置里的**机器人 CGTW 账号**登 `api.php` 拿 token，不依赖 CGTW 客户端。登录后：
+
+  - vendor 的项目列表按 `project_access` 过滤，"我的任务"按门户用户的 `cgtw_artist` 和别名做 `has` 子串匹配，未关联制作人名时返回空并提示；admin 不过滤项目，任务切换可见全部。
+  - token 过期（401）时自动用机器人账号重登一次；机器人密码只保存在 Agent 内存。
+  - 机器人账号和门户 MySQL 凭据的来源（后读覆盖前）：`%PROGRAMDATA%\CGTeamWorkToolkit\config.json` → `%APPDATA%\CGTeamWorkToolkit\config.json` → `cgtw-settings.json` 的 `masterConfigPath` 指向的 master config.json → `cgtw-settings.json` 的 `robot` / `portal` 显式配置。
+  - `~/.infinite-canvas/cgtw-settings.json` 示例（机器人未按默认位置安装时只需一行 masterConfigPath）：
+
+    ```json
+    {
+      "masterConfigPath": "C:/Users/lynn/Documents/GitHub/cgtwq-master/cgtwq-master/config.json",
+      "portal": { "mysqlHost": "192.168.1.68", "mysqlPort": 3306, "mysqlDb": "kj_pipeline", "mysqlUser": "wb", "mysqlPassword": "" },
+      "robot": { "server": "192.168.1.251", "account": "", "password": "" }
+    }
+    ```
+
+    默认值同 cgtwq-master 的 `config.py`；未配置机器人账号时自动登录失败会提示配置位置。
 
 ## 接口
 

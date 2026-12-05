@@ -6,8 +6,10 @@ import { parseDomText, taskFilter, type TaskQuery } from "./client.js";
 const empty: TaskQuery = { db: "proj_x", mine: false, q: "", eps: "", pipeline: "", status: "", offset: 0, limit: 50 };
 
 test("taskFilter joins conditions with and and wraps the keyword or-group in parentheses", () => {
-    assert.deepEqual(taskFilter(empty, "me"), []);
-    assert.deepEqual(taskFilter({ ...empty, mine: true, eps: "R1", q: "s001" }, "窦熙洋"), [["task.artist", "=", "窦熙洋"], "and", ["eps.entity", "=", "R1"], "and", "(", ["shot.entity", "has", "s001"], "or", ["task.artist", "has", "s001"], ")"]);
+    assert.deepEqual(taskFilter(empty, [], false), []);
+    assert.deepEqual(taskFilter({ ...empty, mine: true, eps: "R1", q: "s001" }, ["窦熙洋"], false), [["task.artist", "=", "窦熙洋"], "and", ["eps.entity", "=", "R1"], "and", "(", ["shot.entity", "has", "s001"], "or", ["task.artist", "has", "s001"], ")"]);
+    // 门户多个制作人名：has 子串匹配并用 or 分组
+    assert.deepEqual(taskFilter({ ...empty, mine: true }, ["gzy", "窦熙洋"], true), ["(", ["task.artist", "has", "gzy"], "or", ["task.artist", "has", "窦熙洋"], ")"]);
 });
 
 test("parseDomText merges text items and turns attachments into absolute urls", () => {

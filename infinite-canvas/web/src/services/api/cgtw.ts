@@ -1,6 +1,6 @@
 import { useAgentStore } from "@/stores/use-agent-store";
 
-export type CgtwSession = { loggedIn: boolean; name: string; server: string; mode: "desktop" | "password" | "" };
+export type CgtwSession = { loggedIn: boolean; name: string; server: string; mode: "desktop" | "password" | "portal" | "robot" | ""; isAdmin?: boolean; scope?: "toggle" | "mine" | "all" };
 export type CgtwProject = { db: string; code: string; name: string; status: string };
 export type CgtwTask = { id: string; shot: string; eps: string; pipeline: string; status: string; artist: string; frame: number; lastSubmit: string; startDate: string; finishTime: string };
 export type CgtwMedia = { type: "image" | "video"; url: string; thumb: string };
@@ -48,7 +48,7 @@ async function request<T>(path: string, init?: { method?: string; body?: unknown
 const params = (values: Record<string, string | number | boolean>) => new URLSearchParams(Object.entries(values).map(([key, value]) => [key, String(value)])).toString();
 
 export const fetchCgtwSession = () => request<CgtwSession>("/session");
-export const loginCgtw = (input: { server?: string; account?: string; password?: string } = {}) => request<CgtwSession>("/login", { method: "POST", body: input });
+export const loginCgtw = (input: { server?: string; account?: string; password?: string; portalAccount?: string; portalPassword?: string; canvasUser?: string } = {}) => request<CgtwSession>("/login", { method: "POST", body: input });
 export const logoutCgtw = () => request<CgtwSession>("/logout", { method: "POST" });
 export const fetchCgtwProjects = async () => (await request<{ projects: CgtwProject[] }>("/projects")).projects;
 export const fetchCgtwFacets = (db: string) => request<CgtwFacets>(`/facets?${params({ db })}`);

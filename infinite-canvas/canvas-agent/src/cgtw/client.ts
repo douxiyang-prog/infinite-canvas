@@ -1,4 +1,18 @@
-export type Session = { server: string; token: string; accountId: string; name: string; mode: "desktop" | "password" };
+import { authenticatePortal, lookupPortalUser, robotConfig, type PortalUser } from "./portal.js";
+
+export type Session = {
+    server: string;
+    token: string;
+    accountId: string;
+    name: string;
+    mode: "desktop" | "password" | "portal" | "robot";
+    /** 门户登录时的门户用户；原生两种模式为 null。 */
+    user: PortalUser | null;
+    /** 门户 vendor 可访问的项目库；admin 和原生模式为 null（不过滤）。 */
+    allowed: string[] | null;
+    /** 门户模式 token 过期时自动重登用的机器人凭据，仅存内存。 */
+    robot?: { server: string; account: string; password: string };
+};
 
 export class CgtwError extends Error {
     readonly status: number;
@@ -28,7 +42,7 @@ export function desktopLogin(): Promise<Session> {
                 if (typeof data === "string") data = JSON.parse(data);
                 if (!data?.token || !data.server_ip) throw new Error();
                 ws.close();
-                resolve({ server: data.server_ip, token: data.token, accountId: data.account_id, name: data.account_name || data.account || "", mode: "desktop" });
+                resolve({ server: data.server_ip, token: data.token, accountId: data.account_id, name: data.account_name || data.account || "", mode: "desktop", user: null, allowed: null });
             } catch {
                 fail("本机 CGTW 客户端尚未登录");
             }
@@ -41,17 +55,57 @@ export type TaskQuery = { db: string; mine: boolean; q: string; eps: string; pip
 export class CgtwClient {
     session: Session | null = null;
 
-    /** 优先使用本机客户端登录态，传入账号密码时使用 api.php 登录。 */
-    async login(input: { server?: string; account?: string; password?: string }) {
+    /** 自动登录：用机器人账号（配置同 master）登 api.php，并按画布登录用户名免密映射门户身份；都不需要用户输入。 */
+    async login(input: { server?: string; account?: string; password?: string; portalAccount?: string; portalPassword?: string; canvasUser?: string }) {
+        // 门户登录：验门户凭据后用机器人账号登 api.php（同 cgtwq-master）
+        if (input.portalAccount !== undefined || input.portalPassword !== undefined) {
+            if (!String(input.portalAccount || "").trim() || !input.portalPassword) throw new CgtwError(400, "请输入用户名和密码");
+            const auth = await authenticatePortal(String(input.portalAccount).trim(), String(input.portalPassword));
+            if (!auth.ok) throw new CgtwError(auth.status, auth.message);
+            const robot = robotConfig();
+            const server = robot.server.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+            if (!server || !robot.account || !robot.password) throw new CgtwError(400, "未配置 CGTW 机器人账号，请在 ~/.infinite-canvas/cgtw-settings.json 的 robot 里配置服务器地址、账号和密码");
+            const data = await this.post(server, "", "account", "login", { account: robot.account, password: robot.password });
+            this.session = {
+                server,
+                token: data.token,
+                accountId: data.account_id,
+                name: auth.user.displayName,
+                mode: "portal",
+                user: auth.user,
+                allowed: auth.allowed,
+                robot: { server, account: robot.account, password: robot.password },
+            };
+            return this.session;
+        }
+        // 自动登录：机器人账号（读取 master 配置）直接登 CGTW，画布用户名免密映射门户身份，失败按无身份处理
+        if (input.canvasUser !== undefined) {
+            const robot = robotConfig();
+            const server = robot.server.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+            if (!server || !robot.account || !robot.password) throw new CgtwError(400, "未配置 CGTW 机器人账号，请在 master 管理设置或 ~/.infinite-canvas/cgtw-settings.json 的 robot 里配置");
+            const identity = await lookupPortalUser(input.canvasUser);
+            const data = await this.post(server, "", "account", "login", { account: robot.account, password: robot.password });
+            this.session = {
+                server,
+                token: data.token,
+                accountId: data.account_id,
+                name: identity?.user.displayName || data.name || robot.account,
+                mode: "robot",
+                user: identity?.user ?? null,
+                allowed: identity?.allowed ?? null,
+                robot: { server, account: robot.account, password: robot.password },
+            };
+            return this.session;
+        }
         if (!input.account) {
             this.session = await desktopLogin();
         } else {
             if (!input.server || !input.password) throw new CgtwError(400, "请填写服务器地址、账号和密码");
             const server = input.server.replace(/^https?:\/\//, "").replace(/\/.*$/, "");
             const data = await this.post(server, "", "account", "login", { account: input.account, password: input.password });
-            this.session = { server, token: data.token, accountId: data.account_id, name: data.name || input.account, mode: "password" };
+            this.session = { server, token: data.token, accountId: data.account_id, name: data.name || input.account, mode: "password", user: null, allowed: null };
         }
-        // 任务的制作人字段存的是显示名，桌面客户端返回的是账号名，所以统一再查一次显示名
+        // 任务的制作人字段存的是显示名，桌面客户端返回的是账号名，所以统一再查一次显示名（门户模式直接用门户显示名，不需要查）
         const [account] = await this.call("account", "get_filter", { sign_array: ["account.name"], sign_filter_array: [["account.id", "=", this.session.accountId]], order_sign_array: [], limit: "1", start_num: "" });
         if (account?.["account.name"]) this.session.name = account["account.name"];
         return this.session;
@@ -61,15 +115,20 @@ export class CgtwClient {
         this.session = null;
     }
 
-    /** 调用 CGTW api.php，登录态过期时本机客户端模式会自动重新读取一次。 */
+    /** 调用 CGTW api.php；登录态过期时自动重登一次：本机客户端模式重读客户端登录态，门户模式用机器人账号重登（同 master 的续期行为）。 */
     async call(controller: string, method: string, data: Record<string, unknown> = {}, retry = true): Promise<any> {
         const session = this.session;
         if (!session) throw new CgtwError(401, "尚未登录 CGTW");
         try {
             return await this.post(session.server, session.token, controller, method, data);
         } catch (error) {
-            if (retry && session.mode === "desktop" && error instanceof CgtwError && error.status === 401) {
-                this.session = await desktopLogin();
+            if (retry && error instanceof CgtwError && error.status === 401) {
+                if (session.mode === "desktop") {
+                    this.session = await desktopLogin();
+                } else if ((session.mode === "portal" || session.mode === "robot") && session.robot) {
+                    const fresh = await this.post(session.robot.server, "", "account", "login", { account: session.robot.account, password: session.robot.password });
+                    this.session = { ...session, token: fresh.token, accountId: fresh.account_id };
+                }
                 return this.call(controller, method, data, false);
             }
             throw error;
@@ -92,7 +151,9 @@ export class CgtwClient {
 
     async projects() {
         const rows: any[] = await this.call("project", "get_filter", { sign_array: ["project.entity", "project.full_name", "project.database", "project.status"], sign_filter_array: [], order_sign_array: [], limit: "5000", start_num: "" });
-        return rows.map((row) => ({ db: row["project.database"], code: row["project.entity"], name: row["project.full_name"], status: row["project.status"] }));
+        // 门户 vendor 按 project_access 过滤（同 master 的项目浏览）；admin 和原生模式不过滤
+        const allowed = this.session ? this.session.allowed : null;
+        return rows.filter((row) => allowed === null || allowed.includes(row["project.database"])).map((row) => ({ db: row["project.database"], code: row["project.entity"], name: row["project.full_name"], status: row["project.status"] }));
     }
 
     async statusColors(db: string): Promise<Record<string, string>> {
@@ -100,7 +161,14 @@ export class CgtwClient {
     }
 
     async tasks(query: TaskQuery) {
-        const base = { db: query.db, module: "shot", sign_filter_array: taskFilter(query, this.session?.name || "") };
+        const session = this.session;
+        const user = session?.user ?? null; // 门户登录或自动登录映射到的门户用户
+        const vendor = !!user && user.role !== "admin";
+        // 有门户身份时按制作人名 + 别名做 has 子串匹配（同 master）；原生模式沿用显示名精确匹配
+        const mine = user ? user.linkedNames : session?.name ? [session.name] : [];
+        // vendor 只能看自己的任务（同 master），未配置制作人名时直接返回空
+        if (vendor && !mine.length) return { total: 0, items: [] };
+        const base = { db: query.db, module: "shot", sign_filter_array: taskFilter({ ...query, mine: vendor || query.mine }, mine, !!user) };
         const [rows, total] = await Promise.all([
             this.call("task", "get_filter", { ...base, sign_array: TASK_SIGNS, order_sign_array: ["eps.entity", "shot.entity", "task.pipeline"], limit: String(query.limit), start_num: String(query.offset) }),
             this.call("task", "count", base),
@@ -180,10 +248,14 @@ export class CgtwClient {
     }
 }
 
-/** 把筛选条件拼成 CGTW 过滤 DSL：条件之间用 "and" 连接，多字段搜索用括号包住 "or"。 */
-export function taskFilter(query: TaskQuery, artist: string) {
+/** 把筛选条件拼成 CGTW 过滤 DSL：条件之间用 "and" 连接，多字段搜索用括号包住 "or"。
+ * mineNames 为多个制作人名时用 "has" 子串匹配（同 master，任务制作人可能是一串逗号分隔的名字）。 */
+export function taskFilter(query: TaskQuery, mineNames: string[], hasMatch: boolean) {
     const conditions: unknown[][] = [];
-    if (query.mine && artist) conditions.push([["task.artist", "=", artist]]);
+    const names = mineNames.filter(Boolean);
+    const op = hasMatch ? "has" : "=";
+    if (query.mine && names.length === 1) conditions.push([["task.artist", op, names[0]]]);
+    else if (query.mine && names.length > 1) conditions.push(["(", ...names.flatMap((name, index) => (index ? ["or", ["task.artist", op, name]] : [["task.artist", op, name]])), ")"]);
     if (query.eps) conditions.push([["eps.entity", "=", query.eps]]);
     if (query.pipeline) conditions.push([["task.pipeline", "=", query.pipeline]]);
     if (query.status) conditions.push([["task.status", "=", query.status]]);

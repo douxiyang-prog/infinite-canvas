@@ -4,7 +4,7 @@ import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-quer
 import { LogOut, RefreshCw } from "lucide-react";
 
 import { CgtwStatusTag } from "@/components/cgtw/cgtw-status-tag";
-import { CGTW_SESSION_KEY } from "@/components/cgtw/cgtw-connect";
+import { CGTW_SESSION_KEY, skipCgtwAutoLogin } from "@/components/cgtw/cgtw-connect";
 import { cn } from "@/lib/utils";
 import { fetchCgtwFacets, fetchCgtwProjects, fetchCgtwTasks, logoutCgtw, type CgtwSession, type CgtwTask } from "@/services/api/cgtw";
 import { useCgtwStore } from "@/stores/use-cgtw-store";
@@ -15,12 +15,15 @@ export function CgtwTaskList({ session }: { session: CgtwSession }) {
     const queryClient = useQueryClient();
     const { db, filters, selectedTask, setDb, setFilters, selectTask, setStatusColors } = useCgtwStore();
     const [keyword, setKeyword] = useState(filters.q);
+    // scope：mine = 锁定只看自己的任务（门户 vendor，服务端也会强制过滤）；all = 直接看全部；toggle = 可切换
+    const scope = session.scope || "toggle";
+    const taskFilters = { ...filters, mine: scope === "mine" ? true : scope === "all" ? false : filters.mine };
 
     const projects = useQuery({ queryKey: ["cgtw", "projects"], queryFn: fetchCgtwProjects, staleTime: 5 * 60_000 });
     const facets = useQuery({ queryKey: ["cgtw", "facets", db], queryFn: () => fetchCgtwFacets(db), enabled: !!db, staleTime: 5 * 60_000 });
     const tasks = useInfiniteQuery({
-        queryKey: ["cgtw", "tasks", db, filters],
-        queryFn: ({ pageParam }) => fetchCgtwTasks(db, filters, pageParam),
+        queryKey: ["cgtw", "tasks", db, taskFilters],
+        queryFn: ({ pageParam }) => fetchCgtwTasks(db, taskFilters, pageParam),
         initialPageParam: 0,
         getNextPageParam: (last, pages) => {
             const loaded = pages.reduce((sum, page) => sum + page.items.length, 0);
@@ -47,7 +50,7 @@ export function CgtwTaskList({ session }: { session: CgtwSession }) {
         <div className="flex min-h-0 flex-1 flex-col">
             <div className="flex items-center gap-2 border-b border-stone-200 px-3 py-2 text-xs text-stone-500 dark:border-stone-800">
                 <span className="size-2 rounded-full bg-green-500" />
-                <span className="min-w-0 flex-1 truncate">{session.mode === "desktop" ? "本机客户端" : "账号登录"} · {session.name}</span>
+                <span className="min-w-0 flex-1 truncate">{session.mode === "desktop" ? "本机客户端" : session.mode === "portal" ? "门户" : session.mode === "robot" ? "自动" : "账号登录"} · {session.name}</span>
                 <Button type="text" size="small" title="刷新" icon={<RefreshCw className="size-3.5" />} onClick={() => queryClient.invalidateQueries({ queryKey: ["cgtw"], predicate: (query) => query.queryKey[1] !== "session" })} />
                 <Button
                     type="text"
@@ -55,6 +58,7 @@ export function CgtwTaskList({ session }: { session: CgtwSession }) {
                     title="退出 CGTW"
                     icon={<LogOut className="size-3.5" />}
                     onClick={async () => {
+                        skipCgtwAutoLogin();
                         await logoutCgtw();
                         queryClient.clear();
                         queryClient.invalidateQueries({ queryKey: CGTW_SESSION_KEY });
@@ -67,7 +71,9 @@ export function CgtwTaskList({ session }: { session: CgtwSession }) {
                 <Select allowClear placeholder="全部环节" value={filters.pipeline || undefined} options={toOptions(facets.data?.pipelines)} onChange={(value) => setFilters({ pipeline: value || "" })} />
                 <Select className="col-span-2" allowClear showSearch placeholder="全部状态" value={filters.status || undefined} options={toOptions(facets.data?.statuses)} onChange={(value) => setFilters({ status: value || "" })} />
                 <Input className="col-span-2" allowClear placeholder="搜索镜头 / 制作人" value={keyword} onChange={(event) => setKeyword(event.target.value)} />
-                <Segmented className="col-span-2" block value={filters.mine ? "mine" : "all"} options={[{ value: "mine", label: "我的任务" }, { value: "all", label: "全部任务" }]} onChange={(value) => setFilters({ mine: value === "mine" })} />
+                {scope === "toggle" ? (
+                    <Segmented className="col-span-2" block value={filters.mine ? "mine" : "all"} options={[{ value: "mine", label: "我的任务" }, { value: "all", label: "全部任务" }]} onChange={(value) => setFilters({ mine: value === "mine" })} />
+                ) : null}
             </div>
             <div className="min-h-0 flex-1 overflow-auto p-2">
                 {tasks.isLoading ? (
@@ -85,7 +91,7 @@ export function CgtwTaskList({ session }: { session: CgtwSession }) {
                         ) : null}
                     </>
                 ) : (
-                    <Empty className="mt-10" description="没有符合条件的任务" />
+                    <Empty className="mt-10" description={scope === "mine" ? "账号未关联 CGTW 制作人员，请联系管理员" : "没有符合条件的任务"} />
                 )}
             </div>
         </div>
