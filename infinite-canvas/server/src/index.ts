@@ -49,6 +49,12 @@ import {
   loadProject,
   saveProject,
 } from "./projects";
+import {
+  deleteEditorProject,
+  listEditorProjects,
+  loadEditorProject,
+  saveEditorProject,
+} from "./editor-projects";
 import { createPublicFileUrl, getFile, getPublicFile, saveFile } from "./files";
 import {
   createAsset,
@@ -96,6 +102,19 @@ function statusValue(
   if (value === undefined) return fallback;
   if (value === "active" || value === "disabled") return value;
   throw new HttpError(400, "用户状态不正确");
+}
+
+function optionalBooleanField(body: Record<string, unknown>, key: string) {
+  const value = body[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== "boolean")
+    throw new HttpError(400, `${key} 必须是布尔值`);
+  return value;
+}
+
+function requireEditorAccess(user: { role: UserRole; canUseEditor: boolean }) {
+  if (user.role !== "admin" && !user.canUseEditor)
+    throw new HttpError(403, "需要剪辑台权限");
 }
 
 function optionalNumberField(
@@ -264,6 +283,46 @@ async function handleApi(request: Request, url: URL) {
   if (restoreMatch && request.method === "POST") {
     const user = await requireUser(request);
     return json(await restoreProject(user.id, restoreMatch[1]));
+  }
+
+  if (request.method === "GET" && url.pathname === "/api/editor-projects") {
+    const user = await requireUser(request);
+    requireEditorAccess(user);
+    return json(await listEditorProjects(user.id));
+  }
+
+  const editorProjectMatch = url.pathname.match(
+    /^\/api\/editor-projects\/([A-Za-z0-9_-]+)$/,
+  );
+  if (editorProjectMatch) {
+    const user = await requireUser(request);
+    requireEditorAccess(user);
+    const projectId = editorProjectMatch[1];
+    if (request.method === "GET") {
+      return json(await loadEditorProject(user.id, projectId));
+    }
+    if (request.method === "PUT") {
+      const body = await readJson(request);
+      const expectedVersion = optionalNumberField(body, "expectedVersion", -1);
+      if (!Number.isInteger(expectedVersion) || expectedVersion < 0)
+        throw new HttpError(400, "expectedVersion 无效");
+      return json(
+        await saveEditorProject(
+          user.id,
+          projectId,
+          body.project,
+          expectedVersion,
+        ),
+      );
+    }
+    if (request.method === "DELETE") {
+      const expectedVersion = Number(url.searchParams.get("expectedVersion"));
+      if (!Number.isInteger(expectedVersion) || expectedVersion < 0)
+        throw new HttpError(400, "expectedVersion 无效");
+      return json(
+        await deleteEditorProject(user.id, projectId, expectedVersion),
+      );
+    }
   }
 
   if (request.method === "POST" && url.pathname === "/api/files") {
@@ -598,6 +657,8 @@ async function handleApi(request: Request, url: URL) {
       displayName: textField(body, "displayName", "显示名称"),
       password: passwordField(body, "password", "密码"),
       role: roleValue(body.role, "user")!,
+      canUseCgtw: optionalBooleanField(body, "canUseCgtw") ?? false,
+      canUseEditor: optionalBooleanField(body, "canUseEditor") ?? false,
     });
     return json({ user }, 201);
   }
@@ -641,6 +702,8 @@ async function handleApi(request: Request, url: URL) {
     const password = optionalPasswordField(body, "password");
     const role = roleValue(body.role, target.role);
     const status = statusValue(body.status, target.status);
+    const canUseCgtw = optionalBooleanField(body, "canUseCgtw");
+    const canUseEditor = optionalBooleanField(body, "canUseEditor");
 
     if (current.id === target.id && (role !== "admin" || status !== "active")) {
       throw new HttpError(400, "不能停用自己或移除自己的管理员权限");
@@ -659,6 +722,8 @@ async function handleApi(request: Request, url: URL) {
       password: password ? validatePassword(password) : undefined,
       role,
       status,
+      canUseCgtw,
+      canUseEditor,
     });
     return json({ user });
   }

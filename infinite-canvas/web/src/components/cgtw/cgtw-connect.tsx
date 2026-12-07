@@ -15,7 +15,7 @@ const AUTO_SKIP_KEY = "infinite-canvas:cgtw-auto-login-skip";
 export const skipCgtwAutoLogin = () => sessionStorage.setItem(AUTO_SKIP_KEY, "1");
 
 /** Agent 不可达或未登录 CGTW 时显示的连接引导。 */
-export function CgtwConnect({ session, error }: { session?: CgtwSession; error?: Error | null }) {
+export function CgtwConnect({ session, error, compact }: { session?: CgtwSession; error?: Error | null; compact?: boolean }) {
     const queryClient = useQueryClient();
     const [loginMode, setLoginMode] = useState<LoginMode>("native");
     const [account, setAccount] = useState({ server: "", account: "", password: "" });
@@ -64,8 +64,8 @@ export function CgtwConnect({ session, error }: { session?: CgtwSession; error?:
     }, [bridgeReady]);
 
     return (
-        <div className="flex flex-1 items-start justify-center overflow-auto p-4">
-            <div className="w-full space-y-5 rounded-xl border border-stone-200 p-5 dark:border-stone-800">
+        <div className={compact ? "flex flex-1 items-start justify-center overflow-auto p-2" : "flex flex-1 items-start justify-center overflow-auto p-4"}>
+            <div className={compact ? "w-full space-y-3 rounded-xl border border-stone-200 p-3 dark:border-stone-800" : "w-full space-y-5 rounded-xl border border-stone-200 p-5 dark:border-stone-800"}>
                 <div className="flex items-center gap-2 text-base font-medium">
                     <PlugZap className="size-4" />
                     连接 CGTW

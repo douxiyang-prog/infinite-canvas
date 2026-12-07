@@ -18,6 +18,8 @@ type SessionUserRow = RowDataPacket & {
   username: string;
   display_name: string;
   role: UserRole;
+  can_use_cgtw: number | boolean;
+  can_use_editor: number | boolean;
   status: UserStatus;
   last_login_at: Date | string | null;
   created_at: Date | string;
@@ -105,7 +107,7 @@ export async function currentUser(
   if (!token) return null;
   const tokenHash = await hashToken(token);
   const [rows] = await db.execute<SessionUserRow[]>(
-    `SELECT s.id AS session_id, u.id, u.username, u.display_name, u.role, u.status, u.last_login_at, u.created_at, u.updated_at
+    `SELECT s.id AS session_id, u.id, u.username, u.display_name, u.role, u.can_use_cgtw, u.can_use_editor, u.status, u.last_login_at, u.created_at, u.updated_at
          FROM user_sessions s
          JOIN users u ON u.id = s.user_id
          WHERE s.token_hash = ? AND s.expires_at > CURRENT_TIMESTAMP(3) AND u.status = 'active'
@@ -143,6 +145,8 @@ export async function currentUser(
     username: row.username,
     displayName: row.display_name,
     role: row.role,
+    canUseCgtw: Boolean(row.can_use_cgtw),
+    canUseEditor: Boolean(row.can_use_editor),
     status: row.status,
     lastLoginAt: dateIso(row.last_login_at),
     createdAt: dateIso(row.created_at)!,

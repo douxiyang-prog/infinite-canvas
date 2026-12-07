@@ -28,6 +28,7 @@ export async function migrate() {
     "003_user_channels.sql",
     "004_team_projects.sql",
     "005_project_scenes.sql",
+    "006_editor_projects.sql",
   ]) {
     const schema = await Bun.file(
       new URL(`../sql/${migration}`, import.meta.url),
@@ -38,6 +39,22 @@ export async function migrate() {
       .map((statement) => statement.trim())
       .filter(Boolean);
     for (const statement of statements) await db.query(statement);
+  }
+  const [cgtwModuleColumns] = await db.query<
+    Array<RowDataPacket & { Field: string }>
+  >("SHOW COLUMNS FROM users LIKE 'can_use_cgtw'");
+  if (!cgtwModuleColumns.length) {
+    await db.query(
+      "ALTER TABLE users ADD COLUMN can_use_cgtw TINYINT(1) NOT NULL DEFAULT 0 AFTER role",
+    );
+  }
+  const [editorModuleColumns] = await db.query<
+    Array<RowDataPacket & { Field: string }>
+  >("SHOW COLUMNS FROM users LIKE 'can_use_editor'");
+  if (!editorModuleColumns.length) {
+    await db.query(
+      "ALTER TABLE users ADD COLUMN can_use_editor TINYINT(1) NOT NULL DEFAULT 0 AFTER can_use_cgtw",
+    );
   }
   const [columns] = await db.query<Array<RowDataPacket & { Field: string }>>(
     "SHOW COLUMNS FROM app_settings LIKE 'login_background'",

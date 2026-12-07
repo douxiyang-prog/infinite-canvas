@@ -5,7 +5,7 @@ export async function fetchUsers() {
     return (await apiRequest<{ users: AuthUser[] }>("/api/admin/users")).users;
 }
 
-export async function createManagedUser(input: { username: string; displayName: string; password: string; role: UserRole }) {
+export async function createManagedUser(input: { username: string; displayName: string; password: string; role: UserRole; canUseCgtw?: boolean; canUseEditor?: boolean }) {
     return (
         await apiRequest<{ user: AuthUser }>("/api/admin/users", {
             method: "POST",
@@ -20,6 +20,8 @@ export async function updateManagedUser(
         displayName?: string;
         password?: string;
         role?: UserRole;
+        canUseCgtw?: boolean;
+        canUseEditor?: boolean;
         status?: UserStatus;
     },
 ) {

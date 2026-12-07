@@ -6,6 +6,8 @@ export type AuthUser = {
     username: string;
     displayName: string;
     role: UserRole;
+    canUseCgtw: boolean;
+    canUseEditor: boolean;
     status: UserStatus;
     lastLoginAt: string | null;
     createdAt: string;

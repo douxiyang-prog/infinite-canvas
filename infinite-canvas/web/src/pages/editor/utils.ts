@@ -1,4 +1,4 @@
-import type { CgtwTask } from "@/services/api/cgtw";
+import { fetchEditorCgtwTasks, type CgtwTask } from "@/services/api/cgtw";
 
 import type { ReviewItem } from "./types";
 
@@ -41,6 +41,18 @@ export async function mapLimit<T, R>(values: T[], limit: number, task: (value: T
     });
     await Promise.all(workers);
     return results;
+}
+
+export async function fetchEpisodeTasks(db: string, eps: string, filters: { mine?: boolean; pipeline?: string; status?: string; q?: string } = {}) {
+    const tasks: CgtwTask[] = [];
+    let offset = 0;
+    for (let page = 0; page < 200; page += 1) {
+        const result = await fetchEditorCgtwTasks(db, { mine: filters.mine ?? false, eps, pipeline: filters.pipeline ?? "", status: filters.status ?? "", q: filters.q ?? "" }, offset);
+        tasks.push(...result.items);
+        if (!result.items.length || tasks.length >= result.total) break;
+        offset += result.items.length;
+    }
+    return tasks;
 }
 
 export function groupByShot(tasks: CgtwTask[]) {

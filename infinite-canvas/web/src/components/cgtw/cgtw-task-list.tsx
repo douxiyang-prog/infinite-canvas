@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Button, Empty, Input, Segmented, Select, Spin } from "antd";
+import { App, Button, Empty, Input, Segmented, Select, Spin } from "antd";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LogOut, RefreshCw } from "lucide-react";
 
@@ -12,6 +12,7 @@ import { useCgtwStore } from "@/stores/use-cgtw-store";
 const toOptions = (values: string[] = []) => values.map((value) => ({ value, label: value }));
 
 export function CgtwTaskList({ session }: { session: CgtwSession }) {
+    const { message } = App.useApp();
     const queryClient = useQueryClient();
     const { db, filters, selectedTask, setDb, setFilters, selectTask, setStatusColors } = useCgtwStore();
     const [keyword, setKeyword] = useState(filters.q);
@@ -59,9 +60,14 @@ export function CgtwTaskList({ session }: { session: CgtwSession }) {
                     icon={<LogOut className="size-3.5" />}
                     onClick={async () => {
                         skipCgtwAutoLogin();
-                        await logoutCgtw();
-                        queryClient.clear();
-                        queryClient.invalidateQueries({ queryKey: CGTW_SESSION_KEY });
+                        try {
+                            await logoutCgtw();
+                        } catch (error) {
+                            message.error(error instanceof Error ? error.message : "退出 CGTW 失败");
+                            return;
+                        }
+                        queryClient.setQueriesData({ queryKey: CGTW_SESSION_KEY }, (previous: CgtwSession | undefined) => (previous ? { ...previous, loggedIn: false } : previous));
+                        void queryClient.invalidateQueries({ queryKey: CGTW_SESSION_KEY });
                     }}
                 />
             </div>

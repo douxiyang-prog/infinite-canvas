@@ -16,6 +16,8 @@ export type PublicUser = {
   username: string;
   displayName: string;
   role: UserRole;
+  canUseCgtw: boolean;
+  canUseEditor: boolean;
   status: UserStatus;
   lastLoginAt: string | null;
   createdAt: string;
@@ -28,6 +30,8 @@ type UserRow = RowDataPacket & {
   display_name: string;
   password_hash: string;
   role: UserRole;
+  can_use_cgtw: number | boolean;
+  can_use_editor: number | boolean;
   status: UserStatus;
   last_login_at: Date | string | null;
   created_at: Date | string;
@@ -37,7 +41,7 @@ type UserRow = RowDataPacket & {
 export type UserWithPassword = PublicUser & { passwordHash: string };
 
 const userColumns =
-  "id, username, display_name, password_hash, role, status, last_login_at, created_at, updated_at";
+  "id, username, display_name, password_hash, role, can_use_cgtw, can_use_editor, status, last_login_at, created_at, updated_at";
 
 function iso(value: Date | string | null) {
   if (!value) return null;
@@ -52,6 +56,8 @@ function publicUser(row: UserRow): PublicUser {
     username: row.username,
     displayName: row.display_name,
     role: row.role,
+    canUseCgtw: Boolean(row.can_use_cgtw),
+    canUseEditor: Boolean(row.can_use_editor),
     status: row.status,
     lastLoginAt: iso(row.last_login_at),
     createdAt: iso(row.created_at)!,
@@ -91,13 +97,15 @@ export async function createUser(input: {
   displayName: string;
   password: string;
   role: UserRole;
+  canUseCgtw?: boolean;
+  canUseEditor?: boolean;
 }) {
   const displayName = validateDisplayName(input.displayName);
   const passwordHash = await hashPassword(input.password);
   try {
     const [result] = await db.execute<ResultSetHeader>(
-      "INSERT INTO users (username, display_name, password_hash, role, status) VALUES (?, ?, ?, ?, 'active')",
-      [input.username, displayName, passwordHash, input.role],
+      "INSERT INTO users (username, display_name, password_hash, role, can_use_cgtw, can_use_editor, status) VALUES (?, ?, ?, ?, ?, ?, 'active')",
+      [input.username, displayName, passwordHash, input.role, input.canUseCgtw ? 1 : 0, input.canUseEditor ? 1 : 0],
     );
     return (await findUserById(Number(result.insertId)))!;
   } catch (error) {
@@ -113,6 +121,8 @@ export async function updateUser(
     displayName?: string;
     password?: string;
     role?: UserRole;
+    canUseCgtw?: boolean;
+    canUseEditor?: boolean;
     status?: UserStatus;
   },
 ) {
@@ -129,6 +139,14 @@ export async function updateUser(
   if (input.role !== undefined) {
     sets.push("role = ?");
     values.push(input.role);
+  }
+  if (input.canUseCgtw !== undefined) {
+    sets.push("can_use_cgtw = ?");
+    values.push(input.canUseCgtw ? 1 : 0);
+  }
+  if (input.canUseEditor !== undefined) {
+    sets.push("can_use_editor = ?");
+    values.push(input.canUseEditor ? 1 : 0);
   }
   if (input.status !== undefined) {
     sets.push("status = ?");

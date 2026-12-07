@@ -54,6 +54,10 @@ export const fetchCgtwProjects = async () => (await request<{ projects: CgtwProj
 export const fetchCgtwFacets = (db: string) => request<CgtwFacets>(`/facets?${params({ db })}`);
 export const fetchCgtwTasks = (db: string, filters: { mine: boolean; eps: string; pipeline: string; status: string; q: string }, offset: number) =>
     request<CgtwTaskPage>(`/tasks?${params({ db, ...filters, mine: filters.mine ? 1 : 0, offset, limit: CGTW_PAGE_SIZE })}`);
+
+/** 剪辑台专用：仍受 project_access 限制，但不受 vendor「只看自己任务」限制。 */
+export const fetchEditorCgtwTasks = (db: string, filters: { mine: boolean; eps: string; pipeline: string; status: string; q: string }, offset: number) =>
+    request<CgtwTaskPage>(`/editor/tasks?${params({ db, ...filters, mine: filters.mine ? 1 : 0, offset, limit: CGTW_PAGE_SIZE })}`);
 export const fetchCgtwNotes = async (db: string, taskId: string) => (await request<{ notes: CgtwNote[] }>(`/notes?${params({ db, taskId })}`)).notes;
 
 export type CgtwSubmitKind = "review" | "render";

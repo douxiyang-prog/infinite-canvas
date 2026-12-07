@@ -1,6 +1,6 @@
 import { KeyRound, Plus, RadioTower, Shield, UserRound } from "lucide-react";
 import { useState } from "react";
-import { App, Button, Form, Input, Modal, Popconfirm, Select, Space, Table, Tabs, Tag } from "antd";
+import { App, Button, Form, Input, Modal, Popconfirm, Select, Space, Switch, Table, Tabs, Tag } from "antd";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Navigate, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -84,6 +84,16 @@ export function AdminUsersPanel() {
         }
     };
 
+    const changeModule = async (user: AuthUser, key: "canUseCgtw" | "canUseEditor", checked: boolean) => {
+        try {
+            await updateManagedUser(user.id, key === "canUseCgtw" ? { canUseCgtw: checked } : { canUseEditor: checked });
+            message.success(t("admin.users.moduleUpdated"));
+            await refresh();
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : t("admin.users.moduleUpdateFailed"));
+        }
+    };
+
     const resetPassword = async (values: PasswordValues) => {
         if (!passwordUser) return;
         setPasswordSubmitting(true);
@@ -136,7 +146,7 @@ export function AdminUsersPanel() {
                                         loading={isLoading}
                                         dataSource={users}
                                         pagination={false}
-                                        scroll={{ x: 980 }}
+                                        scroll={{ x: 1180 }}
                                         columns={[
                                             {
                                                 title: t("admin.users.colUser"),
@@ -170,6 +180,22 @@ export function AdminUsersPanel() {
                                                         ]}
                                                         onChange={(value) => void changeRole(user, value)}
                                                     />
+                                                ),
+                                            },
+                                            {
+                                                title: t("admin.users.colCgtw"),
+                                                dataIndex: "canUseCgtw",
+                                                width: 110,
+                                                render: (value: boolean, user) => (
+                                                    <Switch size="small" checked={user.role === "admin" || value} disabled={user.role === "admin"} onChange={(checked) => void changeModule(user, "canUseCgtw", checked)} />
+                                                ),
+                                            },
+                                            {
+                                                title: t("admin.users.colEditor"),
+                                                dataIndex: "canUseEditor",
+                                                width: 110,
+                                                render: (value: boolean, user) => (
+                                                    <Switch size="small" checked={user.role === "admin" || value} disabled={user.role === "admin"} onChange={(checked) => void changeModule(user, "canUseEditor", checked)} />
                                                 ),
                                             },
                                             {

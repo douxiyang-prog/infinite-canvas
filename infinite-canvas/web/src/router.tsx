@@ -1,6 +1,7 @@
 import { createBrowserRouter, Navigate, Outlet, useLocation } from "react-router-dom";
 
 import { RequireAuth } from "@/components/auth/require-auth";
+import { RequireModule } from "@/components/auth/require-module";
 import { RequireSetup } from "@/components/auth/require-setup";
 import { AnalyticsTracker } from "@/components/layout/analytics-tracker";
 import UserLayout from "@/layouts/user-layout";
@@ -45,9 +46,9 @@ export const router = createBrowserRouter([
                     { path: "/assets", element: <AssetsPage /> },
                     { path: "/prompts", element: <PromptsPage /> },
                     { path: "/canvas", element: <CanvasPage /> },
-                    { path: "/cgtw", element: <CgtwPage /> },
-                    { path: "/cgtw/:id", element: <CgtwCanvasPage /> },
-                    { path: "/editor", element: <EditorPage /> },
+                    { path: "/cgtw", element: <RequireModule module="cgtw"><CgtwPage /></RequireModule> },
+                    { path: "/cgtw/:id", element: <RequireModule module="cgtw"><CgtwCanvasPage /></RequireModule> },
+                    { path: "/editor", element: <RequireModule module="editor"><EditorPage /></RequireModule> },
                     { path: "/projects", element: <ProjectsPage /> },
                     { path: "/projects/:projectId", element: <ProjectDetailPage /> },
                     { path: "/projects/:projectId/assets", element: <ProjectAssetsPage /> },

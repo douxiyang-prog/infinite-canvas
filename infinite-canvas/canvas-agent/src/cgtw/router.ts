@@ -60,6 +60,12 @@ export function createCgtwRouter() {
         const result = await client.tasks({ db: database(req), mine: text(req, "mine") === "1", q: text(req, "q"), eps: text(req, "eps"), pipeline: text(req, "pipeline"), status: text(req, "status"), offset: Math.max(Number(text(req, "offset")) || 0, 0), limit });
         res.json({ ok: true, ...result });
     }));
+    /** 剪辑台专用：项目访问范围内可读取全部任务；普通 /tasks 仍按 vendor 规则限制。 */
+    router.get("/editor/tasks", wrap(async (req, res) => {
+        const limit = Math.min(Math.max(Number(text(req, "limit")) || DEFAULT_PAGE_SIZE, 1), MAX_PAGE_SIZE);
+        const result = await client.tasks({ db: database(req), mine: text(req, "mine") === "1", q: text(req, "q"), eps: text(req, "eps"), pipeline: text(req, "pipeline"), status: text(req, "status"), offset: Math.max(Number(text(req, "offset")) || 0, 0), limit }, { allowAll: true });
+        res.json({ ok: true, ...result });
+    }));
     router.get("/notes", wrap(async (req, res) => res.json({ ok: true, notes: await client.notes(database(req), text(req, "taskId")) })));
 
     const submitKind = (req: Request) => {

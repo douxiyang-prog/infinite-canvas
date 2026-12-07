@@ -44,6 +44,7 @@ CGTW（CGTeamwork）只读接口，挂在 Canvas Agent 的 `/cgtw` 下，供画�
 | `GET /cgtw/projects` | 项目列表 |
 | `GET /cgtw/facets?db=` | 集、环节、状态列表和状态颜色 |
 | `GET /cgtw/tasks?db=&mine=&q=&eps=&pipeline=&status=&offset=&limit=` | 服务端过滤和分页，默认每页 50，最多 200 |
+| `GET /cgtw/editor/tasks?db=&mine=&q=&eps=&pipeline=&status=&offset=&limit=` | 剪辑台专用任务查询；vendor 可读取 `project_access` 允许项目内的全部任务，仍可用 `mine=1` 只看自己 |
 | `GET /cgtw/notes?db=&taskId=` | 任务批注（文字和附件） |
 | `GET /cgtw/media?url=` | 批注附件代理，只允许当前 CGTW 服务器 `/upload/` 下的地址 |
 | `GET /cgtw/submit/plan?db=&taskId=&kind=review\|render` | 提交规划：文件框目录、命名规则、已有文件、建议版本号、校验目标 |

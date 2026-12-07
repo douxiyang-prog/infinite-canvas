@@ -51,7 +51,14 @@ export function AppSidebar() {
     const companyName = useBrandingStore((state) => state.companyName);
     const user = useUserStore((state) => state.user);
     const isAdmin = user?.role === "admin";
-    const visibleTools = navigationTools.filter((tool) => !("adminOnly" in tool && tool.adminOnly) || isAdmin);
+    const canUseCgtw = isAdmin || !!user?.canUseCgtw;
+    const canUseEditor = isAdmin || !!user?.canUseEditor;
+    const visibleTools = navigationTools.filter((tool) => {
+        if ("adminOnly" in tool && tool.adminOnly && !isAdmin) return false;
+        if (tool.slug === "cgtw" && !canUseCgtw) return false;
+        if (tool.slug === "editor" && !canUseEditor) return false;
+        return true;
+    });
     const slug = pathname.split("/").filter(Boolean)[0];
     const canvasId = pathname.match(/^\/canvas\/([A-Za-z0-9_-]+)/)?.[1];
     const currentCanvasScope = useCanvasStore((state) => (canvasId ? state.projects.find((project) => project.id === canvasId)?.scope : undefined));

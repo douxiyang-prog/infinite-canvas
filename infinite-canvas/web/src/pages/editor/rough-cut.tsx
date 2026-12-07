@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { App, Button } from "antd";
-import { Pause, Play, Scissors, SkipBack, SkipForward, Trash2, ZoomIn, ZoomOut } from "lucide-react";
+import { Eye, EyeOff, Pause, Play, Plus, Scissors, SkipBack, SkipForward, Trash2, ZoomIn, ZoomOut } from "lucide-react";
 import { nanoid } from "nanoid";
 
 import { cn } from "@/lib/utils";
@@ -15,6 +15,11 @@ const peakCache = new Map<string, number[]>();
 export type RoughCutHandle = {
     seekSeconds: (seconds: number) => void;
     getTime: () => number;
+    getClips: () => TimelineClip[];
+    getPlayhead: () => number;
+    setState: (clips: TimelineClip[], playhead: number) => void;
+    getHiddenTracks: () => string[];
+    setHiddenTracks: (tracks: string[]) => void;
 };
 
 type RoughCutProps = {
@@ -23,11 +28,15 @@ type RoughCutProps = {
     active: boolean;
     mode?: "review" | "rough";
     timelineSpec?: TimelineSpec | null;
+    trackLabels?: Partial<Record<"V1" | "V2" | "V3" | "A1", string>>;
     onSelectItem: (id: string) => void;
     onActiveItemChange?: (id: string) => void;
+    onClipsChange?: () => void;
+    onRequestReplace?: (itemId: string) => void;
+    onSelectClip?: (clip: TimelineClip | null) => void;
 };
 
-export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function RoughCut({ items, selectedItemId, active, mode = "rough", timelineSpec, onSelectItem, onActiveItemChange }, ref) {
+export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function RoughCut({ items, selectedItemId, active, mode = "rough", timelineSpec, trackLabels, onSelectItem, onActiveItemChange, onClipsChange, onRequestReplace, onSelectClip }, ref) {
     const { message } = App.useApp();
     const theme = useThemeStore((state) => state.theme);
     const { t } = useTranslation();
@@ -37,7 +46,12 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
     const [playing, setPlaying] = useState(false);
     const [pxPerFrame, setPxPerFrame] = useState(2);
     const [building, setBuilding] = useState(false);
+    const [buildProgress, setBuildProgress] = useState({ done: 0, total: 0 });
+    const [hiddenTracks, setHiddenTracks] = useState<Set<string>>(() => new Set());
+    const [extraTracks, setExtraTracks] = useState<Set<"V2" | "V3">>(() => new Set());
     const playheadRef = useRef(0);
+    const hiddenTracksRef = useRef(hiddenTracks);
+    hiddenTracksRef.current = hiddenTracks;
     const clipsRef = useRef(clips);
     const playingRef = useRef(playing);
     const pxRef = useRef(pxPerFrame);
@@ -46,19 +60,16 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
     const itemById = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
 
     useEffect(() => {
-        if (!timelineSpec) {
-            setClips([]);
-            setSelectedClipId("");
-            setPlayhead(0);
-            return;
-        }
+        if (!timelineSpec) return;
+        const targetTrack = timelineSpec.track || "V1";
         let cancelled = false;
         setBuilding(true);
         setPlaying(false);
+        setBuildProgress({ done: 0, total: timelineSpec.shots.length });
         void (async () => {
             const built: TimelineClip[] = [];
             let start = 0;
-            for (const shot of timelineSpec.shots) {
+            for (const [index, shot] of timelineSpec.shots.entries()) {
                 const item = itemById.get(shot.itemId);
                 if (!item) continue;
                 let seconds = 2;
@@ -68,12 +79,21 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                     seconds = 5;
                 }
                 const duration = Math.max(1, Math.round(seconds * EDITOR_FPS));
-                built.push({ id: nanoid(), itemId: shot.itemId, track: "V1", start, duration, inPoint: 0 });
+                built.push({ id: nanoid(), itemId: shot.itemId, track: targetTrack, start, duration, inPoint: 0 });
                 start += duration;
+                setBuildProgress({ done: index + 1, total: timelineSpec.shots.length });
                 if (cancelled) return;
             }
             if (cancelled) return;
-            setClips(built);
+            setClips((previous) => [...previous.filter((clip) => clip.track !== targetTrack), ...built]);
+            if (targetTrack !== "V1") {
+                setExtraTracks((previous) => new Set([...previous, targetTrack]));
+            }
+            setHiddenTracks((previous) => {
+                const next = new Set(previous);
+                next.delete(targetTrack);
+                return next;
+            });
             setSelectedClipId(built[0]?.id ?? "");
             setPlayhead(0);
             setBuilding(false);
@@ -91,9 +111,25 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
     const sourceItem = selectedItemId ? itemById.get(selectedItemId) ?? null : null;
     const totalFrames = useMemo(() => Math.max(EDITOR_FPS * 10, ...clips.map((clip) => clip.start + clip.duration)), [clips]);
     totalFramesRef.current = totalFrames;
+    const shownVideoTracks = useMemo(
+        () => (["V3", "V2", "V1"] as const).filter((track) => track === "V1" || extraTracks.has(track as "V2" | "V3") || clips.some((clip) => clip.track === track)),
+        [extraTracks, clips],
+    );
+    const trackRows: ("V1" | "V2" | "V3" | "A1")[] = [...shownVideoTracks, "A1"];
+    const visibleVideoTracks = useMemo(
+        () => shownVideoTracks.filter((track) => !hiddenTracks.has(track)),
+        [hiddenTracks, shownVideoTracks],
+    );
+    const clipAt = (frame: number) => {
+        for (const track of visibleVideoTracks) {
+            const clip = clipsRef.current.find((item) => item.track === track && item.start <= frame && frame < item.start + item.duration);
+            if (clip) return clip;
+        }
+        return null;
+    };
     const activeClip = useMemo(
-        () => clips.find((clip) => clip.track === "V1" && clip.start <= playhead && playhead < clip.start + clip.duration) ?? null,
-        [clips, playhead],
+        () => clipAt(playhead),
+        [clips, playhead, visibleVideoTracks],
     );
     const activeItem = activeClip ? itemById.get(activeClip.itemId) ?? null : null;
     const editable = mode === "rough";
@@ -120,8 +156,16 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
     const selectedClip = clips.find((clip) => clip.id === selectedClipId) ?? null;
 
     useEffect(() => {
+        onSelectClip?.(selectedClip);
+    }, [selectedClip, onSelectClip]);
+
+    useEffect(() => {
         if (!active) setPlaying(false);
     }, [active]);
+
+    useEffect(() => {
+        onClipsChange?.();
+    }, [clips]);
 
     useEffect(() => {
         setPlaying(false);
@@ -164,7 +208,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                 next = clip.start + (video.currentTime * EDITOR_FPS - clip.inPoint);
                 if (next >= clip.start + clip.duration) {
                     const following = clipsRef.current
-                        .filter((item) => item.track === "V1" && item.start >= clip.start + clip.duration)
+                        .filter((item) => visibleVideoTracks.includes(item.track as "V1" | "V2" | "V3") && item.start >= clip.start + clip.duration)
                         .sort((a, b) => a.start - b.start)[0];
                     if (following) {
                         setPlayhead(following.start);
@@ -195,7 +239,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         const next = Math.max(0, Math.min(frame, totalFramesRef.current));
         setPlaying(false);
         setPlayhead(next);
-        const clip = clipsRef.current.find((item) => item.track === "V1" && item.start <= next && next < item.start + item.duration);
+        const clip = clipAt(next);
         const video = programVideo.current;
         const item = clip ? itemById.get(clip.itemId) : null;
         if (clip && video && item?.importKind === "video" && item.url && video.getAttribute("src") === item.url) {
@@ -204,7 +248,27 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         }
     };
 
-    useImperativeHandle(ref, () => ({ seekSeconds: (seconds: number) => seek(seconds * EDITOR_FPS), getTime: () => playheadRef.current / EDITOR_FPS }), []);
+    useImperativeHandle(ref, () => ({
+        seekSeconds: (seconds: number) => seek(seconds * EDITOR_FPS),
+        getTime: () => playheadRef.current / EDITOR_FPS,
+        getClips: () => clipsRef.current,
+        getPlayhead: () => playheadRef.current,
+        setState: (nextClips: TimelineClip[], nextPlayhead: number) => {
+            setClips(nextClips);
+            setExtraTracks((previous) => {
+                const next = new Set(previous);
+                for (const clip of nextClips) {
+                    if (clip.track === "V2" || clip.track === "V3") next.add(clip.track);
+                }
+                return next;
+            });
+            setSelectedClipId("");
+            setPlayhead(nextPlayhead);
+            setPlaying(false);
+        },
+        getHiddenTracks: () => [...hiddenTracksRef.current],
+        setHiddenTracks: (tracks: string[]) => setHiddenTracks(new Set(tracks)),
+    }), []);
 
     const step = (delta: number) => {
         seek(playheadRef.current + delta);
@@ -221,7 +285,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         }
         if (playheadRef.current >= totalFrames) seek(0);
         const next = clips
-            .filter((clip) => clip.track === "V1" && clip.start + clip.duration > playheadRef.current)
+            .filter((clip) => visibleVideoTracks.includes(clip.track as "V1" | "V2" | "V3") && clip.start + clip.duration > playheadRef.current)
             .sort((a, b) => a.start - b.start)[0];
         if (!activeClip && next) setPlayhead(next.start);
         setPlaying(true);
@@ -475,7 +539,28 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                     ) : (
                         <span className="ml-2 text-stone-500 dark:text-stone-600">{t("editor.rough.reviewHint")}</span>
                     )}
-                    {building ? <span className="text-amber-500">{t("editor.rough.building")}</span> : null}
+                    {building ? (
+                        <div className="flex items-center gap-2 text-amber-500">
+                            <span>{t("editor.rough.building")} {buildProgress.done}/{buildProgress.total}</span>
+                            <div className="h-1 w-24 overflow-hidden rounded bg-stone-200 dark:bg-stone-800">
+                                <div className="h-full bg-amber-500 transition-[width]" style={{ width: `${buildProgress.total ? (buildProgress.done / buildProgress.total) * 100 : 0}%` }} />
+                            </div>
+                        </div>
+                    ) : null}
+                    <button
+                        type="button"
+                        className="grid size-6 place-items-center rounded hover:bg-black/5 disabled:opacity-30 dark:hover:bg-white/10"
+                        title={t("editor.rough.addTrack")}
+                        disabled={shownVideoTracks.includes("V2") && shownVideoTracks.includes("V3")}
+                        onClick={() => setExtraTracks((previous) => {
+                            const next = new Set(previous);
+                            if (!shownVideoTracks.includes("V2")) next.add("V2");
+                            else if (!shownVideoTracks.includes("V3")) next.add("V3");
+                            return next;
+                        })}
+                    >
+                        <Plus className="size-3.5" />
+                    </button>
                     <span className="ml-auto">{t("editor.rough.zoom")}</span>
                     <button type="button" className="grid size-6 place-items-center rounded hover:bg-black/5 dark:hover:bg-white/10" onClick={() => setPxPerFrame((value) => Math.max(0.5, value - 0.5))}>
                         <ZoomOut className="size-3.5" />
@@ -486,15 +571,33 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                     </button>
                 </div>
                 <div className="min-h-0 flex-1 overflow-auto">
-                    <div className="relative flex" style={{ width: timelineWidth + 64 }}>
-                        <div className="w-16 shrink-0">
+                    <div className="relative flex" style={{ width: timelineWidth + 96 }}>
+                        <div className="w-24 shrink-0">
                             <div className="h-6 border-b border-stone-200 dark:border-stone-800" />
-                            <div className="flex h-10 items-center gap-1 border-b border-stone-200 px-2 text-[11px] text-stone-500 dark:border-stone-800 dark:text-stone-400">
-                                <span className="grid size-4 place-items-center rounded bg-stone-200 text-[9px] text-stone-600 dark:bg-stone-800 dark:text-stone-300">V</span> V1
-                            </div>
-                            <div className="flex h-10 items-center gap-1 border-b border-stone-200 px-2 text-[11px] text-stone-500 dark:border-stone-800 dark:text-stone-400">
-                                <span className="grid size-4 place-items-center rounded bg-stone-200 text-[9px] text-stone-600 dark:bg-stone-800 dark:text-stone-300">A</span> A1
-                            </div>
+                            {trackRows.map((track) => {
+                                const hidden = hiddenTracks.has(track);
+                                const audio = track === "A1";
+                                const label = trackLabels?.[track];
+                                return (
+                                    <div key={track} className={cn("flex h-10 items-center gap-1 border-b border-stone-200 px-1 text-[10px] text-stone-500 dark:border-stone-800 dark:text-stone-400", hidden && "opacity-50")}>
+                                        <span className="grid size-4 shrink-0 place-items-center rounded bg-stone-200 text-[9px] text-stone-600 dark:bg-stone-800 dark:text-stone-300">{audio ? "A" : "V"}</span>
+                                        <span className="min-w-0 flex-1 truncate" title={label ? `${track} · ${label}` : track}>{track}{label ? ` · ${label}` : ""}</span>
+                                        <button
+                                            type="button"
+                                            className="grid size-5 shrink-0 place-items-center rounded hover:bg-black/5 dark:hover:bg-white/10"
+                                            title={hidden ? t("editor.rough.showTrack") : t("editor.rough.hideTrack")}
+                                            onClick={() => setHiddenTracks((previous) => {
+                                                const next = new Set(previous);
+                                                if (next.has(track)) next.delete(track);
+                                                else next.add(track);
+                                                return next;
+                                            })}
+                                        >
+                                            {hidden ? <EyeOff className="size-3" /> : <Eye className="size-3" />}
+                                        </button>
+                                    </div>
+                                );
+                            })}
                         </div>
                         <div className="relative min-w-0 flex-1" style={{ width: timelineWidth }}>
                             <div className="relative h-6 cursor-ew-resize border-b border-stone-200 dark:border-stone-800" style={gridStyle} onPointerDown={beginScrub}>
@@ -504,19 +607,19 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                                     </span>
                                 ))}
                             </div>
-                            <div className="relative h-10 border-b border-stone-200 dark:border-stone-800" style={gridStyle}>
-                                {clips.filter((clip) => clip.track === "V1").map((clip) => {
-                                    const item = itemById.get(clip.itemId);
-                                    return <ClipView key={clip.id} clip={clip} item={item} selected={selectedClipId === clip.id} editable={editable} pxPerFrame={pxPerFrame} onSelect={() => setSelectedClipId(clip.id)} onPick={() => { setPlaying(false); setPlayhead(clip.start); }} onLoad={() => { setSelectedClipId(clip.id); onSelectItem(clip.itemId); }} onDrag={beginClipDrag} />;
-                                })}
-                            </div>
-                            <div className="relative h-10 border-b border-stone-200 dark:border-stone-800" style={gridStyle}>
-                                {clips.filter((clip) => clip.track === "A1").map((clip) => {
-                                    const item = itemById.get(clip.itemId);
-                                    return <ClipView key={clip.id} clip={clip} item={item} selected={selectedClipId === clip.id} editable={editable} pxPerFrame={pxPerFrame} onSelect={() => setSelectedClipId(clip.id)} onPick={() => { setPlaying(false); setPlayhead(clip.start); }} onLoad={() => { setSelectedClipId(clip.id); onSelectItem(clip.itemId); }} onDrag={beginClipDrag} audio />;
-                                })}
-                                {!clips.some((clip) => clip.track === "A1") ? <span className="absolute left-2 top-3 text-[10px] text-stone-500 dark:text-stone-600">{t("editor.rough.audioTrack")}</span> : null}
-                            </div>
+                            {trackRows.map((track) => {
+                                const hidden = hiddenTracks.has(track);
+                                const audio = track === "A1";
+                                return (
+                                    <div key={track} className={cn("relative h-10 border-b border-stone-200 dark:border-stone-800", hidden && "opacity-40")} style={gridStyle}>
+                                        {clips.filter((clip) => clip.track === track).map((clip) => {
+                                            const item = itemById.get(clip.itemId);
+                                            return <ClipView key={clip.id} clip={clip} item={item} selected={selectedClipId === clip.id} editable={editable} pxPerFrame={pxPerFrame} onSelect={() => setSelectedClipId(clip.id)} onPick={() => { setPlaying(false); setPlayhead(clip.start); }} onLoad={() => { setSelectedClipId(clip.id); onSelectItem(clip.itemId); }} onReplace={() => onRequestReplace?.(clip.itemId)} onDrag={beginClipDrag} audio={audio} />;
+                                        })}
+                                        {audio && !clips.some((clip) => clip.track === "A1") ? <span className="absolute left-2 top-3 text-[10px] text-stone-500 dark:text-stone-600">{t("editor.rough.audioTrack")}</span> : null}
+                                    </div>
+                                );
+                            })}
                             <div className="pointer-events-none absolute top-0 bottom-0 w-px bg-amber-500" style={{ left: playhead * pxPerFrame }}>
                                 <span className="absolute -top-0.5 left-1/2 size-2 -translate-x-1/2 rotate-45 rounded-sm bg-amber-500" />
                             </div>
@@ -537,6 +640,7 @@ function ClipView({
     onSelect,
     onPick,
     onLoad,
+    onReplace,
     onDrag,
     audio,
 }: {
@@ -548,6 +652,7 @@ function ClipView({
     onSelect: () => void;
     onPick: () => void;
     onLoad: () => void;
+    onReplace?: () => void;
     onDrag: (event: ReactPointerEvent, clip: TimelineClip, mode: "move" | "trim-l" | "trim-r") => void;
     audio?: boolean;
 }) {
@@ -577,6 +682,13 @@ function ClipView({
                 event.stopPropagation();
                 onSelect();
                 onLoad();
+            }}
+            onContextMenu={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                onSelect();
+                onLoad();
+                onReplace?.();
             }}
             onKeyDown={(event) => {
                 if (event.key === "Enter") onSelect();

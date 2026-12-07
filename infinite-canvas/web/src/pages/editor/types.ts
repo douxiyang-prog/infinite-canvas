@@ -9,6 +9,8 @@ export type ReviewItem = {
     name: string;
     version: number | null;
     importKind: "video" | "image" | "audio" | null;
+    groupId?: string;
+    taskIds?: string[];
     title: string;
     url?: string;
     storageKey?: string;
@@ -27,7 +29,7 @@ export type ReviewNote = {
 export type TimelineClip = {
     id: string;
     itemId: string;
-    track: "V1" | "A1";
+    track: "V1" | "V2" | "V3" | "A1";
     start: number;
     duration: number;
     inPoint: number;
@@ -36,5 +38,55 @@ export type TimelineClip = {
 export type TimelineSpec = {
     token: string;
     eps: string;
+    track?: "V1" | "V2" | "V3";
+    groupId?: string;
     shots: { shot: string; itemId: string }[];
+};
+
+export type TimelineTrack = {
+    id: "V1" | "V2" | "V3" | "A1";
+    kind: "video" | "audio";
+    name?: string;
+    visible: boolean;
+    groupId?: string;
+};
+
+export type MediaGroup = {
+    id: string;
+    name: string;
+    source: "auto" | "manual" | "local";
+    projectDb: string;
+    projectCode: string;
+    eps: string;
+    createdAt: string;
+    track?: "V1" | "V2" | "V3";
+    itemIds: string[];
+};
+
+export type EditorTimeline = {
+    id: string;
+    name: string;
+    clips: TimelineClip[];
+    playhead: number;
+};
+
+export type TimelineProject = {
+    id: string;
+    title: string;
+    projectDb: string;
+    projectCode: string;
+    eps: string;
+    fps: number;
+    mediaGroups: MediaGroup[];
+    tracks: TimelineTrack[];
+    clips: TimelineClip[];
+    timelines?: EditorTimeline[];
+    activeTimelineId?: string;
+    notes: ReviewNote[];
+    approvals: Record<string, "pending" | "approved">;
+    playhead: number;
+    mode: "review" | "rough";
+    selectedItemId: string;
+    items: ReviewItem[];
+    timelineSpec?: TimelineSpec | null;
 };

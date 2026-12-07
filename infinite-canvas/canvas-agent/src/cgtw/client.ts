@@ -160,15 +160,17 @@ export class CgtwClient {
         return (await this.call("status", "get_status_and_color", { db })) || {};
     }
 
-    async tasks(query: TaskQuery) {
+    async tasks(query: TaskQuery, options: { allowAll?: boolean } = {}) {
         const session = this.session;
         const user = session?.user ?? null; // 门户登录或自动登录映射到的门户用户
         const vendor = !!user && user.role !== "admin";
         // 有门户身份时按制作人名 + 别名做 has 子串匹配（同 master）；原生模式沿用显示名精确匹配
         const mine = user ? user.linkedNames : session?.name ? [session.name] : [];
-        // vendor 只能看自己的任务（同 master），未配置制作人名时直接返回空
-        if (vendor && !mine.length) return { total: 0, items: [] };
-        const base = { db: query.db, module: "shot", sign_filter_array: taskFilter({ ...query, mine: vendor || query.mine }, mine, !!user) };
+        // vendor 默认只能看自己的任务；剪辑台可显式请求项目内全部任务，但仍受 project_access 限制
+        if (vendor && !mine.length && (query.mine || !options.allowAll)) return { total: 0, items: [] };
+        if (options.allowAll && session?.allowed && !session.allowed.includes(query.db)) return { total: 0, items: [] };
+        const filterMine = options.allowAll ? query.mine : vendor || query.mine;
+        const base = { db: query.db, module: "shot", sign_filter_array: taskFilter({ ...query, mine: filterMine }, mine, !!user) };
         const [rows, total] = await Promise.all([
             this.call("task", "get_filter", { ...base, sign_array: TASK_SIGNS, order_sign_array: ["eps.entity", "shot.entity", "task.pipeline"], limit: String(query.limit), start_num: String(query.offset) }),
             this.call("task", "count", base),

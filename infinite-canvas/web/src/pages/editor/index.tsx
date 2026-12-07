@@ -1,38 +1,51 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { App, Button, Empty, Input, Progress, Select, Spin } from "antd";
+import { App, Button, Empty, Input, Progress, Segmented, Select, Spin } from "antd";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, ChevronRight, FolderOpen, MonitorPlay, RefreshCw, Upload } from "lucide-react";
+import { ChevronDown, ChevronRight, Copy, FolderOpen, MonitorPlay, PanelLeft, Plus, RefreshCw, Save, Trash2, Upload } from "lucide-react";
 import { nanoid } from "nanoid";
 
 import { CgtwConnect, CGTW_SESSION_KEY } from "@/components/cgtw/cgtw-connect";
 import { CgtwStatusTag } from "@/components/cgtw/cgtw-status-tag";
 import { cn } from "@/lib/utils";
-import { fetchCgtwFacets, fetchCgtwFiles, fetchCgtwProjects, fetchCgtwSession, fetchCgtwTasks, cgtwFileUrl, type CgtwFileEntry, type CgtwTask } from "@/services/api/cgtw";
+import { fetchCgtwFacets, fetchCgtwFiles, fetchCgtwProjects, fetchCgtwSession, cgtwFileUrl, type CgtwFileEntry, type CgtwTask } from "@/services/api/cgtw";
+import { canvasFileUrl } from "@/services/api/files";
+import { loadEditorProject, saveEditorProject } from "@/services/api/editor-projects";
 import { uploadMediaFile } from "@/services/file-storage";
 import { useAgentStore } from "@/stores/use-agent-store";
 import { useCgtwStore } from "@/stores/use-cgtw-store";
 
 import { RoughCut, type RoughCutHandle } from "./rough-cut";
-import { formatBytes, formatTimecode, groupByShot, mapLimit, mergeReviewItems } from "./utils";
-import type { ReviewItem, ReviewNote, TimelineSpec } from "./types";
+import { ManualImportDialog } from "./manual-import-dialog";
+import { ShotVersions, VersionPickerDialog, type ShotVersion } from "./shot-versions";
+import { EditorSubmitDialog } from "./submit-dialog";
+import { EDITOR_FPS, fetchEpisodeTasks, formatBytes, formatTimecode, groupByShot, mapLimit, mergeReviewItems } from "./utils";
+import type { EditorTimeline, MediaGroup, ReviewItem, ReviewNote, TimelineClip, TimelineProject, TimelineSpec, TimelineTrack } from "./types";
 
 type EpisodeState = { tasks?: CgtwTask[]; loading: boolean; expanded: boolean };
+type ProjectMeta = { id: string; title: string; projectDb: string; projectCode: string; eps: string; version: number };
+type EditorFilters = { eps: string; pipeline: string; status: string; q: string; mine: boolean };
+const DEFAULT_EDITOR_FILTERS: EditorFilters = { eps: "", pipeline: "", status: "", q: "", mine: false };
+const LAST_PROJECT_KEY = "infinite-canvas:editor:last-project";
+const SIDEBAR_WIDTH_KEY = "infinite-canvas:editor:sidebar-width";
+const SIDEBAR_OPEN_KEY = "infinite-canvas:editor:sidebar-open";
 
-async function fetchAllTasks(db: string, eps: string) {
-    const tasks: CgtwTask[] = [];
-    let offset = 0;
-    for (let page = 0; page < 200; page += 1) {
-        const result = await fetchCgtwTasks(db, { mine: false, eps, pipeline: "", status: "", q: "" }, offset);
-        tasks.push(...result.items);
-        if (!result.items.length || tasks.length >= result.total) break;
-        offset += result.items.length;
-    }
-    return tasks;
+function batchStamp(date = new Date()) {
+    const pad = (value: number) => String(value).padStart(2, "0");
+    return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}${pad(date.getHours())}${pad(date.getMinutes())}`;
+}
+
+function rehydrateItem(item: ReviewItem): ReviewItem {
+    const url = item.storageKey
+        ? canvasFileUrl(item.storageKey)
+        : item.db && item.taskId && item.name
+          ? cgtwFileUrl(item.db, item.taskId, "review", item.name)
+          : undefined;
+    return url ? { ...item, url } : item;
 }
 
 export default function EditorPage() {
-    const { message } = App.useApp();
+    const { message, modal } = App.useApp();
     const { t } = useTranslation();
     const agentUrl = useAgentStore((state) => state.url);
     const agentToken = useAgentStore((state) => state.token);
@@ -41,19 +54,57 @@ export default function EditorPage() {
     const [episodeMap, setEpisodeMap] = useState<Record<string, EpisodeState>>({});
     const [shotCounts, setShotCounts] = useState<Record<string, Record<string, number>>>({});
     const [items, setItems] = useState<ReviewItem[]>([]);
+    const [mediaGroups, setMediaGroups] = useState<MediaGroup[]>([]);
+    const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
     const [currentId, setCurrentId] = useState("");
     const [timelineSpec, setTimelineSpec] = useState<TimelineSpec | null>(null);
     const [importing, setImporting] = useState<{ eps: string; done: number; total: number } | null>(null);
     const [uploadingId, setUploadingId] = useState("");
-    const [leftTab, setLeftTab] = useState<"media" | "cgtw">("cgtw");
+    const [leftTab, setLeftTab] = useState<"media" | "cgtw" | "local">("cgtw");
+    const [filters, setFilters] = useState<EditorFilters>(DEFAULT_EDITOR_FILTERS);
+    const [keyword, setKeyword] = useState("");
+    const [sidebarWidth, setSidebarWidth] = useState(() => {
+        const value = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY));
+        return Number.isFinite(value) && value >= 180 && value <= 440 ? value : 224;
+    });
+    const [sidebarOpen, setSidebarOpen] = useState(() => localStorage.getItem(SIDEBAR_OPEN_KEY) !== "0");
     const [mode, setMode] = useState<"review" | "rough">("review");
+    const [attributesOpen, setAttributesOpen] = useState(true);
+    const [rightTab, setRightTab] = useState<"attributes" | "notes" | "cache">("attributes");
+    const [selectedClip, setSelectedClip] = useState<TimelineClip | null>(null);
+    const [approvals, setApprovals] = useState<Record<string, "pending" | "approved">>({});
+    const [project, setProject] = useState<ProjectMeta | null>(null);
+    const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+    const [timelineRevision, setTimelineRevision] = useState(0);
+    const [timelines, setTimelines] = useState<EditorTimeline[]>([]);
+    const [activeTimelineId, setActiveTimelineId] = useState("");
+    const [submitOpen, setSubmitOpen] = useState(false);
+    const [manualOpen, setManualOpen] = useState(false);
+    const [replaceItemId, setReplaceItemId] = useState("");
     const [notes, setNotes] = useState<ReviewNote[]>([]);
     const [noteText, setNoteText] = useState("");
     const playerRef = useRef<RoughCutHandle>(null);
+    const projectRef = useRef<ProjectMeta | null>(null);
+    const hydratingRef = useRef(false);
+    const restoringRef = useRef(false);
+    const savingRef = useRef(false);
+    const saveTimerRef = useRef<number | null>(null);
+    const restoreAttemptedRef = useRef(false);
+    const restoredSpecRef = useRef<TimelineSpec | null>(null);
+    const saveNowRef = useRef<() => Promise<void>>(async () => undefined);
+    projectRef.current = project;
 
     const session = useQuery({ queryKey: [...CGTW_SESSION_KEY, agentUrl, agentToken], queryFn: fetchCgtwSession, retry: false, refetchOnWindowFocus: false });
     const projects = useQuery({ queryKey: ["editor", "projects", agentUrl, agentToken], queryFn: fetchCgtwProjects, enabled: !!session.data?.loggedIn });
     const facets = useQuery({ queryKey: ["editor", "facets", db], queryFn: () => fetchCgtwFacets(db), enabled: !!db && !!session.data?.loggedIn });
+    const effectiveMine = filters.mine;
+    const hasShotFilters = !!(filters.eps || filters.pipeline || filters.status || filters.q || filters.mine);
+    const filteredTasks = useQuery({
+        queryKey: ["editor", "filtered-tasks", db, effectiveMine, filters.eps, filters.pipeline, filters.status, filters.q],
+        queryFn: () => fetchEpisodeTasks(db, filters.eps, { mine: effectiveMine, pipeline: filters.pipeline, status: filters.status, q: filters.q }),
+        enabled: !!db && !!session.data?.loggedIn && hasShotFilters,
+        staleTime: 30_000,
+    });
 
     useEffect(() => {
         if (db || !projects.data?.length) return;
@@ -62,16 +113,55 @@ export default function EditorPage() {
     }, [db, projects.data, setDb]);
 
     useEffect(() => {
+        if (restoringRef.current) return;
         setItems([]);
         setCurrentId("");
         setTimelineSpec(null);
         setEpisodeMap({});
         setShotCounts({});
         setNotes([]);
+        setMediaGroups([]);
+        setExpandedGroups(new Set());
+        setTimelines([]);
+        setActiveTimelineId("");
+        setSelectedClip(null);
+        setApprovals({});
+        setFilters(DEFAULT_EDITOR_FILTERS);
+        setKeyword("");
+        playerRef.current?.setState([], 0);
     }, [db]);
 
+    useEffect(() => {
+        if (restoringRef.current) return;
+        setEpisodeMap({});
+        setShotCounts({});
+    }, [effectiveMine]);
+
+    useEffect(() => {
+        const timer = window.setTimeout(() => {
+            const q = keyword.trim();
+            setFilters((previous) => (previous.q === q ? previous : { ...previous, q }));
+        }, 300);
+        return () => window.clearTimeout(timer);
+    }, [keyword]);
+
     const episodes = useMemo(() => [...(facets.data?.eps ?? [])].filter(Boolean).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), [facets.data]);
+    const filteredEpisodeGroups = useMemo(() => {
+        const groups = new Map<string, CgtwTask[]>();
+        for (const task of filteredTasks.data ?? []) {
+            const taskEps = task.eps || "";
+            groups.set(taskEps, [...(groups.get(taskEps) ?? []), task]);
+        }
+        return [...groups.entries()]
+            .map(([eps, tasks]) => ({ eps, tasks }))
+            .sort((a, b) => a.eps.localeCompare(b.eps, undefined, { numeric: true }));
+    }, [filteredTasks.data]);
     const current = items.find((item) => item.id === currentId) ?? null;
+    const replaceItem = items.find((item) => item.id === replaceItemId) ?? null;
+    const detailItem = selectedClip ? items.find((item) => item.id === selectedClip.itemId) ?? current : current;
+    const detailApproval = detailItem ? approvals[detailItem.id] ?? "pending" : "pending";
+    const currentApproval = current ? approvals[current.id] ?? "pending" : "pending";
+    const projectCode = projects.data?.find((item) => item.db === db)?.code || db;
     const currentNotes = useMemo(() => notes.filter((note) => note.itemId === currentId), [notes, currentId]);
     const latestSet = useMemo(() => {
         const latest = new Map<string, ReviewItem>();
@@ -91,10 +181,41 @@ export default function EditorPage() {
         return [...groups.entries()];
     }, [items]);
 
+    const itemsByGroup = useMemo(() => {
+        const groups = new Map<string, ReviewItem[]>();
+        for (const item of items) {
+            if (!item.groupId) continue;
+            groups.set(item.groupId, [...(groups.get(item.groupId) ?? []), item]);
+        }
+        return groups;
+    }, [items]);
+
+    const trackLabels = useMemo(() => {
+        const labels: Partial<Record<"V1" | "V2" | "V3" | "A1", string>> = {};
+        for (const group of mediaGroups) {
+            if (group.track) labels[group.track] = group.name;
+        }
+        return labels;
+    }, [mediaGroups]);
+
+    const resetFilters = () => {
+        setFilters(DEFAULT_EDITOR_FILTERS);
+        setKeyword("");
+    };
+
+    const toggleGroup = (groupId: string) => {
+        setExpandedGroups((previous) => {
+            const next = new Set(previous);
+            if (next.has(groupId)) next.delete(groupId);
+            else next.add(groupId);
+            return next;
+        });
+    };
+
     const loadEpisode = async (eps: string, expanded: boolean) => {
         setEpisodeMap((previous) => ({ ...previous, [eps]: { ...(previous[eps] ?? { loading: false, expanded: false }), loading: true, expanded } }));
         try {
-            const tasks = await fetchAllTasks(db, eps);
+            const tasks = await fetchEpisodeTasks(db, eps, { mine: effectiveMine });
             setEpisodeMap((previous) => ({ ...previous, [eps]: { tasks, loading: false, expanded } }));
             return tasks;
         } catch (error) {
@@ -116,12 +237,85 @@ export default function EditorPage() {
         void loadEpisode(eps, true).catch((error) => message.error(error instanceof Error ? error.message : t("editor.messages.loadEpisodeFailed")));
     };
 
-    const importEpisode = async (eps: string) => {
+    const ask = (title: string, content: string, okText: string) =>
+        new Promise<boolean>((resolve) => {
+            modal.confirm({
+                title,
+                content,
+                okText,
+                cancelText: t("editor.submit.cancel"),
+                onOk: () => resolve(true),
+                onCancel: () => resolve(false),
+            });
+        });
+
+    const ensureProject = (eps: string) => {
+        const existing = projectRef.current;
+        const next: ProjectMeta = existing
+            ? { ...existing, projectDb: db, projectCode: projectCode || existing.projectCode, eps }
+            : { id: nanoid(), title: t("editor.project.defaultTitle", { project: projectCode || db, eps }), projectDb: db, projectCode: projectCode || db, eps, version: 0 };
+        projectRef.current = next;
+        setProject(next);
+        localStorage.setItem(LAST_PROJECT_KEY, next.id);
+        if (!timelines.length) {
+            const timeline: EditorTimeline = { id: nanoid(), name: t("editor.local.timeline", { n: 1 }), clips: [], playhead: 0 };
+            setTimelines([timeline]);
+            setActiveTimelineId(timeline.id);
+        }
+    };
+
+    const ensureLocalProject = () => {
+        if (projectRef.current) return;
+        const next: ProjectMeta = {
+            id: nanoid(),
+            title: t("editor.local.defaultProject", { stamp: batchStamp() }),
+            projectDb: db,
+            projectCode: projectCode || db,
+            eps: "",
+            version: 0,
+        };
+        projectRef.current = next;
+        setProject(next);
+        localStorage.setItem(LAST_PROJECT_KEY, next.id);
+    };
+
+    const createTimeline = () => {
+        ensureLocalProject();
+        const currentClips = playerRef.current?.getClips() ?? [];
+        const currentPlayhead = playerRef.current?.getPlayhead() ?? 0;
+        const timeline: EditorTimeline = { id: nanoid(), name: t("editor.local.timeline", { n: timelines.length + 1 }), clips: [], playhead: 0 };
+        setTimelines((previous) => [...previous.map((entry) => (entry.id === activeTimelineId ? { ...entry, clips: currentClips, playhead: currentPlayhead } : entry)), timeline]);
+        setActiveTimelineId(timeline.id);
+        playerRef.current?.setState([], 0);
+        setSelectedClip(null);
+        setTimelineSpec(null);
+        setTimelineRevision((value) => value + 1);
+        setMode("rough");
+    };
+
+    const switchTimeline = (id: string) => {
+        if (id === activeTimelineId) return;
+        const target = timelines.find((timeline) => timeline.id === id);
+        if (!target) return;
+        const currentClips = playerRef.current?.getClips() ?? [];
+        const currentPlayhead = playerRef.current?.getPlayhead() ?? 0;
+        setTimelines((previous) => previous.map((timeline) => (timeline.id === activeTimelineId ? { ...timeline, clips: currentClips, playhead: currentPlayhead } : timeline)));
+        setActiveTimelineId(id);
+        playerRef.current?.setState(target.clips, target.playhead);
+        setSelectedClip(null);
+        setTimelineSpec(null);
+        setTimelineRevision((value) => value + 1);
+        setMode("rough");
+    };
+
+    const importEpisode = async (eps: string, tasksOverride?: CgtwTask[]) => {
         if (!db || importing) return;
         setImporting({ eps, done: 0, total: 1 });
         try {
-            const tasks = episodeMap[eps]?.tasks ?? (await loadEpisode(eps, true));
-            setEpisodeMap((previous) => ({ ...previous, [eps]: { tasks, loading: false, expanded: true } }));
+            const tasks = tasksOverride ?? episodeMap[eps]?.tasks ?? (await loadEpisode(eps, true));
+            if (!tasksOverride) {
+                setEpisodeMap((previous) => ({ ...previous, [eps]: { tasks, loading: false, expanded: true } }));
+            }
             const groups = groupByShot(tasks);
             setImporting({ eps, done: 0, total: Math.max(tasks.length, 1) });
             let done = 0;
@@ -159,13 +353,14 @@ export default function EditorPage() {
                             url: cgtwFileUrl(db, task.id, "review", file.name),
                             size: file.size,
                             mtime: file.mtime,
+                            taskIds: group.tasks.map((entry) => entry.id),
                         });
                     }
                 }
                 const unique = [...new Map(files.map((item) => [item.id, item])).values()].sort((a, b) => (b.version ?? 0) - (a.version ?? 0));
                 counts[group.shot] = unique.length;
                 if (unique.length) {
-                    nextItems.push(...unique);
+                    nextItems.push(unique[0]);
                 } else {
                     const task = group.tasks[0];
                     nextItems.push({
@@ -180,6 +375,7 @@ export default function EditorPage() {
                         version: null,
                         importKind: null,
                         title: `${group.shot} · ${t("editor.upload")}`,
+                        taskIds: group.tasks.map((entry) => entry.id),
                     });
                 }
             }
@@ -196,29 +392,71 @@ export default function EditorPage() {
                     version: null,
                     importKind: null,
                     title: `${eps} · ${t("editor.upload")}`,
+                    taskIds: [],
                 });
             }
+            const groupId = nanoid();
+            const taggedItems = nextItems.map((item) => ({ ...item, id: `${item.id}|${groupId}`, groupId }));
             const timelineShots = groups
                 .map((group) => {
-                    const latest = nextItems.find((item) => item.shot === group.shot && item.kind === "file");
-                    const placeholder = nextItems.find((item) => item.shot === group.shot && item.kind === "placeholder");
+                    const latest = taggedItems.find((item) => item.shot === group.shot && item.kind === "file");
+                    const placeholder = taggedItems.find((item) => item.shot === group.shot && item.kind === "placeholder");
                     const chosen = latest ?? placeholder;
                     return chosen ? { shot: group.shot, itemId: chosen.id } : null;
                 })
                 .filter((entry): entry is { shot: string; itemId: string } => Boolean(entry));
             if (!groups.length) {
-                const placeholder = nextItems.find((item) => item.kind === "placeholder");
+                const placeholder = taggedItems.find((item) => item.kind === "placeholder");
                 if (placeholder) timelineShots.push({ shot: eps, itemId: placeholder.id });
             }
-            setItems(mergeReviewItems(items, nextItems));
-            setShotCounts((previous) => ({ ...previous, [eps]: counts }));
-            setTimelineSpec(timelineShots.length ? { token: nanoid(), eps, shots: timelineShots } : null);
+            let batchName = `${projectCode || db}_${eps}_${batchStamp()}`;
+            if (mediaGroups.some((group) => group.name === batchName)) batchName = `${batchName}_${String(Date.now()).slice(-3)}`;
+            const usedTracks = new Set<string>(mediaGroups.map((group) => group.track).filter((track): track is "V1" | "V2" | "V3" => Boolean(track)));
+            for (const clip of playerRef.current?.getClips() ?? []) usedTracks.add(clip.track);
+            let targetTrack: "V1" | "V2" | "V3" | undefined;
+            if (!usedTracks.has("V1")) targetTrack = "V1";
+            else if (!usedTracks.has("V2")) targetTrack = "V2";
+            else if (!usedTracks.has("V3")) targetTrack = "V3";
+            else {
+                const groupV2 = mediaGroups.find((group) => group.track === "V2");
+                const groupV3 = mediaGroups.find((group) => group.track === "V3");
+                const content = t("editor.track.fullContent", { v2: groupV2?.name || "V2", v3: groupV3?.name || "V3", name: batchName });
+                const replaceV2 = await ask(t("editor.track.fullTitle"), content, t("editor.track.replaceV2"));
+                if (replaceV2) targetTrack = "V2";
+                else {
+                    const replaceV3 = await ask(t("editor.track.fullTitle"), content, t("editor.track.replaceV3"));
+                    if (replaceV3) targetTrack = "V3";
+                }
+                if (!targetTrack) message.info(t("editor.track.onlyPoolMessage"));
+            }
+            const group: MediaGroup = {
+                id: groupId,
+                name: batchName,
+                source: "auto",
+                projectDb: db,
+                projectCode: projectCode || db,
+                eps,
+                createdAt: new Date().toISOString(),
+                track: targetTrack,
+                itemIds: taggedItems.map((item) => item.id),
+            };
+            setMediaGroups((previous) => [
+                group,
+                ...previous.map((existing) => (targetTrack && existing.track === targetTrack ? { ...existing, track: undefined } : existing)),
+            ]);
+            setExpandedGroups((previous) => new Set([...previous, groupId]));
+            setItems(mergeReviewItems(items, taggedItems));
+            setShotCounts((previous) => ({ ...previous, [eps]: { ...(previous[eps] ?? {}), ...counts } }));
+            if (targetTrack) {
+                setTimelineSpec({ token: nanoid(), eps, track: targetTrack, groupId, shots: timelineShots });
+                setMode("rough");
+            }
             setLeftTab("media");
-            setMode("rough");
-            if (timelineShots.length) {
+            ensureProject(eps);
+            if (targetTrack && timelineShots.length) {
                 setCurrentId(timelineShots[0].itemId);
             } else if (!currentId) {
-                const first = nextItems.find((item) => item.kind === "file") ?? nextItems[0];
+                const first = taggedItems.find((item) => item.kind === "file") ?? taggedItems[0];
                 if (first) {
                     setCurrentId(first.id);
                 }
@@ -232,6 +470,36 @@ export default function EditorPage() {
         } finally {
             setImporting(null);
         }
+    };
+
+    const importManual = (input: { source: "manual" | "local"; eps: string; items: ReviewItem[] }) => {
+        if (!db || !input.items.length) return;
+        ensureProject(input.eps);
+        const groupId = nanoid();
+        let name = `${projectCode || db}_${input.eps}_${batchStamp()}`;
+        if (mediaGroups.some((group) => group.name === name)) name = `${name}_${String(Date.now()).slice(-3)}`;
+        const existing = new Set(items.map((item) => item.id));
+        const tagged = input.items.map((item) => {
+            const id = existing.has(item.id) ? `${item.id}|${groupId.slice(-6)}` : item.id;
+            existing.add(id);
+            return { ...item, id, groupId };
+        });
+        const group: MediaGroup = {
+            id: groupId,
+            name,
+            source: input.source,
+            projectDb: db,
+            projectCode: projectCode || db,
+            eps: input.eps,
+            createdAt: new Date().toISOString(),
+            itemIds: tagged.map((item) => item.id),
+        };
+        setMediaGroups((previous) => [group, ...previous]);
+        setExpandedGroups((previous) => new Set([...previous, groupId]));
+        setItems((previous) => [...previous, ...tagged]);
+        setLeftTab("media");
+        setCurrentId(tagged[0].id);
+        message.success(t("editor.manual.imported", { n: tagged.length }));
     };
 
     const uploadFor = async (item: ReviewItem, file: File) => {
@@ -263,6 +531,120 @@ export default function EditorPage() {
         }
     };
 
+    const selectShot = (eps: string, group: { shot: string; tasks: CgtwTask[] }) => {
+        const existing = items.find((item) => item.eps === eps && item.shot === group.shot);
+        if (existing) {
+            setCurrentId(existing.id);
+            return;
+        }
+        const task = group.tasks[0];
+        const placeholder: ReviewItem = {
+            id: `${db}|${eps}|${group.shot}|placeholder`,
+            kind: "placeholder",
+            db,
+            eps,
+            shot: group.shot,
+            taskId: task?.id ?? "",
+            taskIds: group.tasks.map((entry) => entry.id),
+            pipeline: task?.pipeline ?? "",
+            name: "upload",
+            version: null,
+            importKind: null,
+            title: `${group.shot} · ${t("editor.upload")}`,
+        };
+        setItems((previous) => [...previous, placeholder]);
+        setCurrentId(placeholder.id);
+    };
+
+    const renderShotRow = (eps: string, group: { shot: string; tasks: CgtwTask[] }, counts?: Record<string, number>) => (
+        <div key={group.shot} className="flex cursor-pointer items-center gap-2 px-4 py-1 text-[11px] text-stone-500 hover:bg-black/5 dark:hover:bg-white/5" onClick={() => selectShot(eps, group)}>
+            <span className="shrink-0 text-stone-700 dark:text-stone-300">{group.shot}</span>
+            <span className="min-w-0 truncate">{group.tasks.map((task) => task.pipeline).filter(Boolean).join(" / ")}</span>
+            <CgtwStatusTag status={group.tasks[0]?.status || ""} />
+            {counts && counts[group.shot] === 0 ? (
+                <button type="button" className="ml-auto shrink-0 rounded border border-stone-200 px-1.5 py-0.5 text-[10px] hover:bg-black/5 dark:border-stone-700 dark:hover:bg-white/10" onClick={(event) => { event.stopPropagation(); selectPlaceholder(eps, group.shot); }}>
+                    {t("editor.upload")}
+                </button>
+            ) : null}
+        </div>
+    );
+
+    const importShotVersion = async (base: ReviewItem, version: ShotVersion, target: "pool" | "timeline") => {
+        if (!base.db || !version.taskId) return;
+        const candidate: ReviewItem = {
+            id: `${base.db}|${version.taskId}|${version.file.name}|${version.file.mtime}`,
+            kind: "file",
+            db: base.db,
+            eps: base.eps,
+            shot: base.shot,
+            taskId: version.taskId,
+            taskIds: base.taskIds,
+            pipeline: base.pipeline,
+            name: version.file.name,
+            version: version.file.version,
+            importKind: version.file.importKind,
+            title: `${base.shot} · v${version.file.version ?? "?"} · ${version.file.name}`,
+            url: cgtwFileUrl(base.db, version.taskId, "review", version.file.name),
+            size: version.file.size,
+            mtime: version.file.mtime,
+        };
+        const existing = items.find((item) => item.id === candidate.id);
+        if (existing && target === "pool") {
+            setCurrentId(existing.id);
+            message.info(t("editor.versions.already"));
+            return;
+        }
+        const sameShot = target === "pool" ? items.filter((item) => item.id !== candidate.id && item.eps === base.eps && item.shot === base.shot && item.kind === "file") : [];
+        if (target === "timeline" && base.id !== candidate.id) {
+            const confirmed = await ask(
+                t("editor.versions.replaceTimelineTitle"),
+                t("editor.versions.replaceTimelineContent", { shot: base.shot, from: base.version ? `v${base.version}` : "—", to: `v${version.file.version ?? "?"}` }),
+                t("editor.versions.replace"),
+            );
+            if (!confirmed) return;
+        } else if (sameShot.length) {
+            const confirmed = await ask(
+                t("editor.versions.replaceTitle"),
+                t("editor.versions.replaceContent", { old: sameShot[0].version ? `v${sameShot[0].version}` : sameShot[0].name, next: `v${version.file.version ?? "?"}` }),
+                t("editor.versions.replace"),
+            );
+            if (!confirmed) return;
+        }
+        let groupId = base.groupId;
+        let newGroup: MediaGroup | null = null;
+        if (!groupId) {
+            groupId = nanoid();
+            let name = `${projectCode || db}_${base.eps}_${batchStamp()}`;
+            if (mediaGroups.some((group) => group.name === name)) name = `${name}_${String(Date.now()).slice(-3)}`;
+            newGroup = { id: groupId, name, source: "manual", projectDb: db, projectCode: projectCode || db, eps: base.eps, createdAt: new Date().toISOString(), itemIds: [] };
+        }
+        const finalItem = { ...candidate, groupId };
+        if (newGroup) newGroup.itemIds = [finalItem.id];
+        const replaceIds = sameShot.map((item) => item.id);
+        setItems((previous) => [...previous.filter((item) => !replaceIds.includes(item.id) && item.id !== finalItem.id), finalItem]);
+        setMediaGroups((previous) => {
+            const affected = new Set(replaceIds);
+            const next = previous.map((group) => {
+                if (group.id !== groupId && !group.itemIds.some((id) => affected.has(id))) return group;
+                return { ...group, itemIds: [...group.itemIds.filter((id) => !affected.has(id) && id !== finalItem.id), finalItem.id] };
+            });
+            return newGroup ? [newGroup, ...next] : next;
+        });
+        if (newGroup) setExpandedGroups((previous) => new Set([...previous, groupId]));
+        const oldIds = target === "timeline" ? [base.id] : replaceIds;
+        if (oldIds.length) {
+            const moved = new Set(oldIds);
+            setNotes((previous) => previous.map((note) => (moved.has(note.itemId) ? { ...note, itemId: finalItem.id } : note)));
+            const clips = playerRef.current?.getClips() ?? [];
+            if (clips.some((clip) => oldIds.includes(clip.itemId))) {
+                playerRef.current?.setState(clips.map((clip) => (oldIds.includes(clip.itemId) ? { ...clip, itemId: finalItem.id } : clip)), playerRef.current?.getPlayhead() ?? 0);
+                setTimelineRevision((value) => value + 1);
+            }
+        }
+        setCurrentId(finalItem.id);
+        message.success(target === "timeline" ? t("editor.versions.replaced") : t("editor.versions.imported"));
+    };
+
     const selectPlaceholder = (eps: string, shot: string) => {
         const placeholder = items.find((item) => item.eps === eps && item.shot === shot && item.kind === "placeholder");
         if (placeholder) {
@@ -285,28 +667,288 @@ export default function EditorPage() {
         setNoteText("");
     };
 
-    const header = (
-        <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-stone-200 px-5 py-3 dark:border-stone-800">
-            <div className="flex items-center gap-2">
-                <MonitorPlay className="size-5" />
-                <h1 className="text-lg font-semibold">{t("editor.title")}</h1>
-            </div>
-            <div className="flex overflow-hidden rounded-md border border-stone-200 text-xs dark:border-stone-800">
-                <button type="button" className={cn("px-2.5 py-1", mode === "review" ? "bg-stone-100 font-medium text-stone-950 dark:bg-stone-800 dark:text-stone-100" : "text-stone-500 hover:bg-black/5 dark:hover:bg-white/10")} onClick={() => setMode("review")}>
-                    {t("editor.modes.review")}
-                </button>
-                <button type="button" className={cn("px-2.5 py-1", mode === "rough" ? "bg-stone-100 font-medium text-stone-950 dark:bg-stone-800 dark:text-stone-100" : "text-stone-500 hover:bg-black/5 dark:hover:bg-white/10")} onClick={() => setMode("rough")}>
-                    {t("editor.modes.rough")}
-                </button>
-            </div>
-            <div className="min-w-0 flex-1 truncate text-xs text-stone-500">{current ? `${current.eps} · ${current.shot} · ${current.title}` : t("editor.noVersion")}</div>
-            {session.data?.loggedIn ? (
-                <div className="flex items-center gap-2">
-                    <Button icon={<RefreshCw className="size-4" />} loading={projects.isFetching || facets.isFetching} onClick={() => { void projects.refetch(); void facets.refetch(); }}>
-                        {t("editor.refresh")}
-                    </Button>
+    const approve = () => {
+        if (!current) return;
+        setApprovals((previous) => ({ ...previous, [current.id]: "approved" }));
+        message.success(t("editor.header.approved"));
+    };
+
+    useEffect(() => {
+        if (!session.data?.loggedIn || restoreAttemptedRef.current) return;
+        restoreAttemptedRef.current = true;
+        const id = localStorage.getItem(LAST_PROJECT_KEY);
+        if (!id) return;
+        void (async () => {
+            hydratingRef.current = true;
+            restoringRef.current = true;
+            try {
+                const result = await loadEditorProject(id);
+                const value = result.project as unknown as TimelineProject;
+                const meta: ProjectMeta = {
+                    id: value.id,
+                    title: value.title,
+                    projectDb: value.projectDb || db,
+                    projectCode: value.projectCode || projectCode,
+                    eps: value.eps || "",
+                    version: result.version,
+                };
+                projectRef.current = meta;
+                setProject(meta);
+                if (value.projectDb) setDb(value.projectDb);
+                setItems((value.items || []).map(rehydrateItem));
+                setMediaGroups(value.mediaGroups || []);
+                setExpandedGroups(new Set((value.mediaGroups || []).map((group) => group.id)));
+                setNotes(value.notes || []);
+                setApprovals(value.approvals || {});
+                setMode(value.mode || "review");
+                setCurrentId(value.selectedItemId || "");
+                const savedTimelines = value.timelines?.length
+                    ? value.timelines
+                    : [{ id: nanoid(), name: t("editor.local.timeline", { n: 1 }), clips: value.clips || [], playhead: value.playhead || 0 }];
+                const activeId = value.activeTimelineId && savedTimelines.some((timeline) => timeline.id === value.activeTimelineId) ? value.activeTimelineId : savedTimelines[0].id;
+                const activeTimeline = savedTimelines.find((timeline) => timeline.id === activeId) ?? savedTimelines[0];
+                setTimelines(savedTimelines);
+                setActiveTimelineId(activeId);
+                restoredSpecRef.current = value.timelineSpec ?? null;
+                setTimelineSpec(null);
+                setLeftTab("media");
+                window.setTimeout(() => {
+                    playerRef.current?.setState(activeTimeline.clips, activeTimeline.playhead);
+                    if (value.tracks?.length) {
+                        playerRef.current?.setHiddenTracks(value.tracks.filter((track) => !track.visible).map((track) => track.id));
+                    }
+                    window.setTimeout(() => {
+                        hydratingRef.current = false;
+                        restoringRef.current = false;
+                    }, 300);
+                }, 0);
+            } catch {
+                localStorage.removeItem(LAST_PROJECT_KEY);
+                hydratingRef.current = false;
+                restoringRef.current = false;
+            }
+        })();
+    }, [session.data?.loggedIn]);
+
+    const saveNow = async () => {
+        const meta = projectRef.current;
+        if (!meta || savingRef.current) return;
+        const clips = playerRef.current?.getClips() ?? [];
+        const playhead = playerRef.current?.getPlayhead() ?? 0;
+        const hidden = new Set(playerRef.current?.getHiddenTracks() ?? []);
+        const tracks: TimelineTrack[] = (["V3", "V2", "V1", "A1"] as const).map((id) => {
+            const group = mediaGroups.find((entry) => entry.track === id);
+            return { id, kind: id === "A1" ? "audio" : "video", visible: !hidden.has(id), name: group?.name, groupId: group?.id };
+        });
+        const savedTimelines = timelines.length
+            ? timelines.map((timeline) => (timeline.id === activeTimelineId ? { ...timeline, clips, playhead } : timeline))
+            : [{ id: nanoid(), name: t("editor.local.timeline", { n: 1 }), clips, playhead }];
+        const currentTimelineId = savedTimelines.some((timeline) => timeline.id === activeTimelineId) ? activeTimelineId : savedTimelines[0].id;
+        const payload: TimelineProject = {
+            id: meta.id,
+            title: meta.title,
+            projectDb: meta.projectDb,
+            projectCode: meta.projectCode,
+            eps: meta.eps,
+            fps: 25,
+            mediaGroups,
+            tracks,
+            clips,
+            timelines: savedTimelines,
+            activeTimelineId: currentTimelineId,
+            notes,
+            approvals,
+            playhead,
+            mode,
+            selectedItemId: currentId,
+            items: items.map((item) => ({ ...item, url: undefined })),
+            timelineSpec: timelineSpec ?? restoredSpecRef.current,
+        };
+        savingRef.current = true;
+        setSaveState("saving");
+        try {
+            const result = await saveEditorProject(payload, meta.version);
+            const next = { ...meta, version: result.version };
+            projectRef.current = next;
+            setProject(next);
+            setSaveState("saved");
+        } catch {
+            setSaveState("error");
+        } finally {
+            savingRef.current = false;
+        }
+    };
+
+    useEffect(() => {
+        if (!project || hydratingRef.current) return;
+        setSaveState("saving");
+        if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = window.setTimeout(() => {
+            saveTimerRef.current = null;
+            void saveNow();
+        }, 1500);
+        return () => {
+            if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+        };
+    }, [project?.id, items, mediaGroups, notes, approvals, mode, currentId, timelineSpec, timelineRevision, timelines, activeTimelineId]);
+
+    saveNowRef.current = saveNow;
+
+    useEffect(() => {
+        const flush = () => {
+            if (document.visibilityState === "hidden") void saveNowRef.current();
+        };
+        document.addEventListener("visibilitychange", flush);
+        return () => document.removeEventListener("visibilitychange", flush);
+    }, []);
+
+    const removeTimelineItems = (removed: Set<string>) => {
+        const clips = playerRef.current?.getClips() ?? [];
+        if (clips.some((clip) => removed.has(clip.itemId))) {
+            playerRef.current?.setState(clips.filter((clip) => !removed.has(clip.itemId)), playerRef.current?.getPlayhead() ?? 0);
+            setTimelineRevision((value) => value + 1);
+        }
+        setTimelines((previous) => previous.map((timeline) => ({ ...timeline, clips: timeline.clips.filter((clip) => !removed.has(clip.itemId)) })));
+        setNotes((previous) => previous.filter((note) => !removed.has(note.itemId)));
+        setApprovals((previous) => {
+            const next = { ...previous };
+            for (const id of removed) delete next[id];
+            return next;
+        });
+        setSelectedClip((previous) => (previous && removed.has(previous.itemId) ? null : previous));
+        if (removed.has(replaceItemId)) setReplaceItemId("");
+        setCurrentId((previous) => (removed.has(previous) ? "" : previous));
+    };
+
+    const deleteItem = async (item: ReviewItem) => {
+        const confirmed = await ask(t("editor.media.deleteTitle"), t("editor.media.deleteItemContent", { name: item.title }), t("editor.media.delete"));
+        if (!confirmed) return;
+        setItems((previous) => previous.filter((entry) => entry.id !== item.id));
+        setMediaGroups((previous) => previous.map((group) => (group.itemIds.includes(item.id) ? { ...group, itemIds: group.itemIds.filter((id) => id !== item.id) } : group)));
+        removeTimelineItems(new Set([item.id]));
+    };
+
+    const deleteGroup = async (group: MediaGroup) => {
+        const ids = new Set([...group.itemIds, ...items.filter((item) => item.groupId === group.id).map((item) => item.id)]);
+        const confirmed = await ask(t("editor.media.deleteTitle"), t("editor.media.deleteBatchContent", { name: group.name, n: ids.size }), t("editor.media.delete"));
+        if (!confirmed) return;
+        setMediaGroups((previous) => previous.filter((entry) => entry.id !== group.id));
+        setExpandedGroups((previous) => {
+            const next = new Set(previous);
+            next.delete(group.id);
+            return next;
+        });
+        setItems((previous) => previous.filter((item) => !ids.has(item.id)));
+        removeTimelineItems(ids);
+    };
+
+    const copyGroup = (group: MediaGroup) => {
+        const groupId = nanoid();
+        let name = `${group.name}_${t("editor.media.copySuffix")}`;
+        if (mediaGroups.some((entry) => entry.name === name)) name = `${name}_${String(Date.now()).slice(-3)}`;
+        const copied = group.itemIds
+            .map((id) => items.find((item) => item.id === id))
+            .filter((item): item is ReviewItem => Boolean(item))
+            .map((item) => ({ ...item, id: `${item.id}|copy-${groupId}`, groupId }));
+        const groupCopy: MediaGroup = { ...group, id: groupId, name, source: "manual", createdAt: new Date().toISOString(), track: undefined, itemIds: copied.map((item) => item.id) };
+        setMediaGroups((previous) => [groupCopy, ...previous]);
+        setExpandedGroups((previous) => new Set([...previous, groupId]));
+        setItems((previous) => [...previous, ...copied]);
+        message.success(t("editor.media.copied", { n: copied.length }));
+    };
+
+    const renderMediaItem = (item: ReviewItem) => (
+        <div
+            key={item.id}
+            data-editor-active-version={currentId === item.id ? "true" : undefined}
+            className={cn("group flex items-center gap-1 rounded px-1.5 py-1 text-xs", currentId === item.id ? "bg-amber-500/10" : "hover:bg-black/5 dark:hover:bg-white/5")}
+        >
+            <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setCurrentId(item.id)}>
+                <div className="truncate text-stone-700 dark:text-stone-200">
+                    {item.kind === "placeholder" ? `${t("editor.rough.notUploaded")} · ${item.shot}` : item.title}
+                    {latestSet.has(item.id) ? <span className="ml-1 rounded bg-amber-500/15 px-1 text-[9px] text-amber-500">{t("editor.latest")}</span> : null}
                 </div>
+                <div className="text-[10px] text-stone-400">{item.kind === "placeholder" ? t("editor.emptyShot") : `${item.importKind === "video" ? t("editor.video") : t("editor.image")} · ${formatBytes(item.size)}`}</div>
+            </button>
+            {item.kind === "placeholder" ? (
+                <label className="shrink-0 cursor-pointer rounded px-1 py-0.5 text-stone-400 hover:bg-black/5 dark:hover:bg-white/10" title={t("editor.uploadTitle")}>
+                    {uploadingId === item.id ? <Spin size="small" /> : <Upload className="size-3.5" />}
+                    <input type="file" accept="video/*,image/*" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadFor(item, file); event.target.value = ""; }} />
+                </label>
             ) : null}
+            <button type="button" className="shrink-0 rounded px-1 py-0.5 text-stone-400 hover:bg-black/5 hover:text-red-500 dark:hover:bg-white/10" title={t("editor.media.delete")} onClick={() => void deleteItem(item)}>
+                <Trash2 className="size-3.5" />
+            </button>
+        </div>
+    );
+
+    const beginSidebarResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+        event.preventDefault();
+        const startX = event.clientX;
+        const startWidth = sidebarWidth;
+        let width = startWidth;
+        const move = (moveEvent: PointerEvent) => {
+            width = Math.min(440, Math.max(180, startWidth + moveEvent.clientX - startX));
+            setSidebarWidth(width);
+        };
+        const up = () => {
+            localStorage.setItem(SIDEBAR_WIDTH_KEY, String(width));
+            document.body.style.cursor = "";
+            window.removeEventListener("pointermove", move);
+            window.removeEventListener("pointerup", up);
+        };
+        document.body.style.cursor = "col-resize";
+        window.addEventListener("pointermove", move);
+        window.addEventListener("pointerup", up);
+    };
+
+    const toggleSidebar = () => {
+        setSidebarOpen((value) => {
+            const next = !value;
+            localStorage.setItem(SIDEBAR_OPEN_KEY, next ? "1" : "0");
+            return next;
+        });
+    };
+
+    const header = (
+        <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-stone-200 px-4 py-2 dark:border-stone-800">
+            <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                    <MonitorPlay className="size-4 shrink-0" />
+                    <h1 className="truncate text-sm font-semibold">{current ? `${current.eps} · ${current.shot}` : t("editor.title")}</h1>
+                    {current ? (
+                        <span className={cn("shrink-0 rounded-full border px-1.5 py-0.5 text-[10px]", currentApproval === "approved" ? "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300" : "border-orange-300 bg-orange-50 text-orange-700 dark:border-orange-800 dark:bg-orange-950/30 dark:text-orange-300")}>
+                            {currentApproval === "approved" ? t("editor.header.approved") : t("editor.header.pending")}
+                        </span>
+                    ) : null}
+                </div>
+                <div className="truncate text-[11px] text-stone-500">{current?.title || t("editor.noVersion")}</div>
+            </div>
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+                <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" icon={<PanelLeft className="size-4" />} title={t("editor.sidebar.toggle")} onClick={toggleSidebar} />
+                <div className="flex overflow-hidden rounded-md border border-stone-200 text-xs dark:border-stone-800">
+                    <button type="button" className={cn("h-8 px-2.5", mode === "review" ? "bg-stone-100 font-medium text-stone-950 dark:bg-stone-800 dark:text-stone-100" : "text-stone-500 hover:bg-black/5 dark:hover:bg-white/10")} onClick={() => setMode("review")}>
+                        {t("editor.modes.review")}
+                    </button>
+                    <button type="button" className={cn("h-8 px-2.5", mode === "rough" ? "bg-stone-100 font-medium text-stone-950 dark:bg-stone-800 dark:text-stone-100" : "text-stone-500 hover:bg-black/5 dark:hover:bg-white/10")} onClick={() => setMode("rough")}>
+                        {t("editor.modes.rough")}
+                    </button>
+                </div>
+                <button type="button" className={cn("inline-flex h-8 items-center rounded-md border border-stone-200 px-3 text-xs text-stone-700 transition hover:bg-black/5 disabled:opacity-40 dark:border-stone-700 dark:text-stone-200 dark:hover:bg-white/10", attributesOpen && "bg-stone-100 dark:bg-stone-800")} disabled={!current} onClick={() => { setAttributesOpen((value) => !value); setRightTab("attributes"); }}>
+                    {t("editor.header.attributes")}
+                </button>
+                <button type="button" className="inline-flex h-8 items-center rounded-md border border-stone-200 px-3 text-xs text-stone-700 transition hover:bg-black/5 disabled:opacity-40 dark:border-stone-700 dark:text-stone-200 dark:hover:bg-white/10" disabled={!current} onClick={() => setSubmitOpen(true)}>
+                    {t("editor.header.submit")}
+                </button>
+                <button type="button" className="inline-flex h-8 items-center rounded-md border border-orange-500 bg-orange-500 px-3 text-xs font-medium text-white transition hover:bg-orange-600 disabled:opacity-50" disabled={!current || currentApproval === "approved"} onClick={approve}>
+                    {currentApproval === "approved" ? t("editor.header.approved") : t("editor.header.approve")}
+                </button>
+                {project ? <span className="text-[11px] text-stone-500">{saveState === "saving" ? t("editor.project.saving") : saveState === "error" ? t("editor.project.saveFailed") : t("editor.project.saved")}</span> : null}
+                {project ? <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" icon={<Save className="size-4" />} title={t("editor.project.save")} onClick={() => void saveNow()} /> : null}
+                {session.data?.loggedIn ? (
+                    <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" icon={<RefreshCw className="size-4" />} title={t("editor.refresh")} loading={projects.isFetching || facets.isFetching} onClick={() => { void projects.refetch(); void facets.refetch(); }} />
+                ) : null}
+            </div>
         </header>
     );
 
@@ -319,35 +961,30 @@ export default function EditorPage() {
         );
     }
 
-    if (!session.data?.loggedIn) {
-        return (
-            <main className="flex h-full flex-col overflow-hidden bg-background text-stone-950 dark:text-stone-100">
-                {header}
-                <div className="flex min-h-0 flex-1 justify-center overflow-auto p-6">
-                    <div className="w-full max-w-md"><CgtwConnect session={session.data} error={session.error as Error | null} /></div>
-                </div>
-            </main>
-        );
-    }
-
     return (
         <main className="flex h-full flex-col overflow-hidden bg-background text-stone-950 dark:text-stone-100">
             {header}
             <div className="flex min-h-0 flex-1">
-                <aside className="flex w-56 shrink-0 flex-col border-r border-stone-200 dark:border-stone-800">
+                <aside className={cn("shrink-0 flex-col border-r border-stone-200 dark:border-stone-800", sidebarOpen ? "flex" : "hidden")} style={{ width: sidebarWidth }}>
                     <div className="flex h-9 shrink-0 items-center gap-1 border-b border-stone-200 px-1 dark:border-stone-800">
-                        <button type="button" className={cn("flex-1 rounded px-2 py-1 text-xs", leftTab === "media" ? "bg-stone-100 font-medium text-stone-950 dark:bg-stone-800 dark:text-stone-100" : "text-stone-500 hover:bg-black/5 dark:hover:bg-white/10")} onClick={() => setLeftTab("media")}>
+                        <button type="button" className={cn("min-w-0 flex-1 truncate rounded px-1 py-1 text-[11px]", leftTab === "media" ? "bg-stone-100 font-medium text-stone-950 dark:bg-stone-800 dark:text-stone-100" : "text-stone-500 hover:bg-black/5 dark:hover:bg-white/10")} onClick={() => setLeftTab("media")}>
                             {t("editor.tabs.media")}
                         </button>
-                        <button type="button" className={cn("flex-1 rounded px-2 py-1 text-xs", leftTab === "cgtw" ? "bg-stone-100 font-medium text-stone-950 dark:bg-stone-800 dark:text-stone-100" : "text-stone-500 hover:bg-black/5 dark:hover:bg-white/10")} onClick={() => setLeftTab("cgtw")}>
+                        <button type="button" className={cn("min-w-0 flex-1 truncate rounded px-1 py-1 text-[11px]", leftTab === "cgtw" ? "bg-stone-100 font-medium text-stone-950 dark:bg-stone-800 dark:text-stone-100" : "text-stone-500 hover:bg-black/5 dark:hover:bg-white/10")} onClick={() => setLeftTab("cgtw")}>
                             {t("editor.tabs.cgtw")}
+                        </button>
+                        <button type="button" className={cn("min-w-0 flex-1 truncate rounded px-1 py-1 text-[11px]", leftTab === "local" ? "bg-stone-100 font-medium text-stone-950 dark:bg-stone-800 dark:text-stone-100" : "text-stone-500 hover:bg-black/5 dark:hover:bg-white/10")} onClick={() => setLeftTab("local")}>
+                            {t("editor.tabs.local")}
                         </button>
                     </div>
                     {leftTab === "cgtw" ? (
+                        !session.data?.loggedIn ? (
+                            <CgtwConnect compact session={session.data} error={session.error as Error | null} />
+                        ) : (
                         <div className="flex min-h-0 flex-1 flex-col">
-                            <div className="p-2">
+                            <div className="grid grid-cols-2 gap-1.5 border-b border-stone-200 p-2 dark:border-stone-800">
                                 <Select
-                                    className="w-full"
+                                    className="col-span-2"
                                     value={db || undefined}
                                     placeholder={t("editor.projectPlaceholder")}
                                     showSearch
@@ -356,6 +993,57 @@ export default function EditorPage() {
                                     options={(projects.data ?? []).map((project) => ({ value: project.db, label: `${project.code} ${project.name}` }))}
                                     onChange={(value) => setDb(value)}
                                 />
+                                <Select
+                                    size="small"
+                                    allowClear
+                                    showSearch
+                                    optionFilterProp="label"
+                                    placeholder={t("editor.filters.episode")}
+                                    value={filters.eps || undefined}
+                                    options={episodes.map((value) => ({ value, label: value }))}
+                                    onChange={(value) => setFilters((previous) => ({ ...previous, eps: value || "" }))}
+                                />
+                                <Select
+                                    size="small"
+                                    allowClear
+                                    placeholder={t("editor.filters.pipeline")}
+                                    value={filters.pipeline || undefined}
+                                    options={(facets.data?.pipelines ?? []).map((value) => ({ value, label: value }))}
+                                    onChange={(value) => setFilters((previous) => ({ ...previous, pipeline: value || "" }))}
+                                />
+                                <Select
+                                    className="col-span-2"
+                                    size="small"
+                                    allowClear
+                                    placeholder={t("editor.filters.status")}
+                                    value={filters.status || undefined}
+                                    options={(facets.data?.statuses ?? []).map((value) => ({ value, label: value }))}
+                                    onChange={(value) => setFilters((previous) => ({ ...previous, status: value || "" }))}
+                                />
+                                <Input
+                                    className="col-span-2"
+                                    size="small"
+                                    allowClear
+                                    value={keyword}
+                                    placeholder={t("editor.filters.search")}
+                                    onChange={(event) => setKeyword(event.target.value)}
+                                />
+                                <Segmented
+                                    className="col-span-2"
+                                    block
+                                    size="small"
+                                    value={filters.mine ? "mine" : "all"}
+                                    options={[
+                                        { value: "mine", label: t("editor.filters.mine") },
+                                        { value: "all", label: t("editor.filters.all") },
+                                    ]}
+                                    onChange={(value) => setFilters((previous) => ({ ...previous, mine: value === "mine" }))}
+                                />
+                                {filters.eps || filters.pipeline || filters.status || filters.q || filters.mine ? (
+                                    <button type="button" className="col-span-2 text-left text-[10px] text-stone-400 hover:text-stone-600 dark:hover:text-stone-200" onClick={resetFilters}>
+                                        {t("editor.filters.clear")}
+                                    </button>
+                                ) : null}
                             </div>
                             {importing ? (
                                 <div className="border-y border-stone-200 px-3 py-2 dark:border-stone-800">
@@ -364,7 +1052,34 @@ export default function EditorPage() {
                                 </div>
                             ) : null}
                             <div className="min-h-0 flex-1 overflow-auto py-1">
-                                {facets.isLoading ? (
+                                {hasShotFilters ? (
+                                    filteredTasks.isLoading ? (
+                                        <div className="flex justify-center p-6"><Spin size="small" /></div>
+                                    ) : filteredTasks.isError ? (
+                                        <div className="p-3 text-xs text-red-500">{filteredTasks.error.message}</div>
+                                    ) : filteredEpisodeGroups.length ? (
+                                        filteredEpisodeGroups.map(({ eps, tasks }) => {
+                                            const shots = groupByShot(tasks);
+                                            return (
+                                                <div key={eps} className="border-b border-stone-100 dark:border-stone-800/60">
+                                                    <div className="flex items-center gap-1 px-2 py-1.5 text-xs">
+                                                        <span className="size-6 shrink-0" />
+                                                        <button type="button" className="min-w-0 flex-1 text-left" onClick={() => void importEpisode(eps, tasks)} title={t("editor.importEpisodeTitle")}>
+                                                            <span className="font-medium">{eps}</span>
+                                                            <span className="ml-1 text-stone-400">{t("editor.filters.matchedShots", { n: shots.length })}</span>
+                                                        </button>
+                                                        <Button size="small" type="text" disabled={!!importing} loading={importing?.eps === eps} onClick={(event) => { event.stopPropagation(); void importEpisode(eps, tasks); }}>
+                                                            {t("editor.importAction")}
+                                                        </Button>
+                                                    </div>
+                                                    <div className="pb-1">{shots.map((group) => renderShotRow(eps, group))}</div>
+                                                </div>
+                                            );
+                                        })
+                                    ) : (
+                                        <Empty className="mt-8" image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("editor.filters.empty")} />
+                                    )
+                                ) : facets.isLoading ? (
                                     <div className="flex justify-center p-6"><Spin size="small" /></div>
                                 ) : facets.isError ? (
                                     <div className="p-3 text-xs text-red-500">{facets.error.message}</div>
@@ -395,18 +1110,7 @@ export default function EditorPage() {
                                                         <div className="flex justify-center py-2"><Spin size="small" /></div>
                                                     ) : shots.length ? (
                                                         <div className="pb-1">
-                                                            {shots.map((group) => (
-                                                                <div key={group.shot} className="flex items-center gap-2 px-4 py-1 text-[11px] text-stone-500">
-                                                                    <span className="shrink-0 text-stone-700 dark:text-stone-300">{group.shot}</span>
-                                                                    <span className="min-w-0 truncate">{group.tasks.map((task) => task.pipeline).filter(Boolean).join(" / ")}</span>
-                                                                    <CgtwStatusTag status={group.tasks[0]?.status || ""} />
-                                                                    {counts && counts[group.shot] === 0 ? (
-                                                                        <button type="button" className="ml-auto shrink-0 rounded border border-stone-200 px-1.5 py-0.5 text-[10px] hover:bg-black/5 dark:border-stone-700 dark:hover:bg-white/10" onClick={() => selectPlaceholder(eps, group.shot)}>
-                                                                            {t("editor.upload")}
-                                                                        </button>
-                                                                    ) : null}
-                                                                </div>
-                                                            ))}
+                                                            {shots.map((group) => renderShotRow(eps, group, counts))}
                                                         </div>
                                                     ) : (
                                                         <div className="px-4 py-1 text-[11px] text-stone-400">{t("editor.emptyEpisode")}</div>
@@ -419,43 +1123,89 @@ export default function EditorPage() {
                             </div>
                             <div className="border-t border-stone-200 p-2 text-[10px] leading-4 text-stone-500 dark:border-stone-800">{t("editor.treeHint")}</div>
                         </div>
+                        )
+                    ) : leftTab === "local" ? (
+                        <div className="flex min-h-0 flex-1 flex-col">
+                            <div className="flex h-8 shrink-0 items-center gap-2 border-b border-stone-200 px-3 text-xs text-stone-500 dark:border-stone-800">
+                                <FolderOpen className="size-3.5" /> {t("editor.local.project")}
+                            </div>
+                            <div className="min-h-0 flex-1 overflow-auto p-2">
+                                <div className="mb-2 truncate text-[11px] text-stone-400" title={project?.title || t("editor.local.project")}>{project?.title || t("editor.local.project")}</div>
+                                <button type="button" className="mb-2 flex w-full items-center justify-center gap-1 rounded border border-dashed border-stone-300 px-2 py-1.5 text-[11px] text-stone-500 hover:bg-black/5 dark:border-stone-700 dark:hover:bg-white/10" onClick={createTimeline}>
+                                    <Plus className="size-3.5" /> {t("editor.local.newTimeline")}
+                                </button>
+                                <div className="space-y-0.5">
+                                    {timelines.map((timeline) => (
+                                        <button
+                                            key={timeline.id}
+                                            type="button"
+                                            className={cn("flex w-full items-center gap-1.5 rounded px-2 py-1.5 text-xs", timeline.id === activeTimelineId ? "bg-amber-500/10 text-stone-800 dark:text-stone-100" : "text-stone-500 hover:bg-black/5 dark:hover:bg-white/10")}
+                                            onClick={() => switchTimeline(timeline.id)}
+                                        >
+                                            <span className={cn("size-1.5 shrink-0 rounded-full", timeline.id === activeTimelineId ? "bg-amber-500" : "bg-stone-300 dark:bg-stone-600")} />
+                                            <span className="min-w-0 flex-1 truncate text-left">{timeline.name}</span>
+                                        </button>
+                                    ))}
+                                </div>
+                                {!timelines.length ? <div className="mt-2 text-[11px] text-stone-400">{t("editor.local.noTimeline")}</div> : null}
+                                <div className="mt-3 border-t border-stone-200 pt-2 text-[10px] leading-4 text-stone-400 dark:border-stone-800">{t("editor.local.hint")}</div>
+                            </div>
+                        </div>
                     ) : (
                         <div className="flex min-h-0 flex-1 flex-col">
                             <div className="flex h-8 shrink-0 items-center gap-2 border-b border-stone-200 px-3 text-xs text-stone-500 dark:border-stone-800">
                                 <FolderOpen className="size-3.5" /> {t("editor.mediaTitle")}
-                                <span className="ml-auto">{items.length}</span>
+                                <button type="button" className="ml-auto inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] text-stone-600 hover:bg-black/5 dark:text-stone-300 dark:hover:bg-white/10" onClick={() => setManualOpen(true)}>
+                                    <Plus className="size-3" /> {t("editor.media.importAction")}
+                                </button>
+                                <span className="text-[10px] text-stone-400">{items.length}</span>
                             </div>
                             <div className="min-h-0 flex-1 overflow-auto p-2">
-                                {!items.length ? (
+                                {!items.length && !mediaGroups.length ? (
                                     <Empty className="mt-8" image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("editor.importEmpty")} />
                                 ) : (
-                                    playlistGroups.map(([key, groupItems]) => (
-                                        <div key={key} className="mb-3">
-                                            <div className="mb-1 px-1 text-[10px] text-stone-400">{groupItems[0].eps} · {groupItems[0].shot}</div>
-                                            {groupItems.map((item) => (
-                                                <div key={item.id} data-editor-active-version={currentId === item.id ? "true" : undefined} className={cn("group flex items-center gap-1 rounded px-1.5 py-1 text-xs", currentId === item.id ? "bg-amber-500/10" : "hover:bg-black/5 dark:hover:bg-white/5")}>
-                                                    <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setCurrentId(item.id)}>
-                                                        <div className="truncate text-stone-700 dark:text-stone-200">
-                                                            {item.kind === "placeholder" ? `${t("editor.rough.notUploaded")} · ${item.shot}` : item.title}
-                                                            {latestSet.has(item.id) ? <span className="ml-1 rounded bg-amber-500/15 px-1 text-[9px] text-amber-500">{t("editor.latest")}</span> : null}
-                                                        </div>
-                                                        <div className="text-[10px] text-stone-400">{item.kind === "placeholder" ? t("editor.emptyShot") : `${item.importKind === "video" ? t("editor.video") : t("editor.image")} · ${formatBytes(item.size)}`}</div>
-                                                    </button>
-                                                    {item.kind === "placeholder" ? (
-                                                        <label className="shrink-0 cursor-pointer rounded px-1 py-0.5 text-stone-400 hover:bg-black/5 dark:hover:bg-white/10" title={t("editor.uploadTitle")}>
-                                                            {uploadingId === item.id ? <Spin size="small" /> : <Upload className="size-3.5" />}
-                                                            <input type="file" accept="video/*,image/*" className="hidden" onChange={(event) => { const file = event.target.files?.[0]; if (file) void uploadFor(item, file); event.target.value = ""; }} />
-                                                        </label>
-                                                    ) : null}
+                                    <>
+                                        {mediaGroups.map((group) => {
+                                            const groupItems = itemsByGroup.get(group.id) ?? [];
+                                            const expanded = expandedGroups.has(group.id);
+                                            return (
+                                                <div key={group.id} className="mb-1">
+                                                    <div className={cn("flex items-center gap-1 rounded px-1 py-1 text-xs hover:bg-black/5 dark:hover:bg-white/10", expanded && "bg-black/[0.03] dark:bg-white/[0.04]")}>
+                                                        <button type="button" className="flex min-w-0 flex-1 items-center gap-1 text-left" onClick={() => toggleGroup(group.id)}>
+                                                            {expanded ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
+                                                            <span className="min-w-0 flex-1 truncate font-medium">{group.name}</span>
+                                                            {group.track ? <span className="shrink-0 rounded bg-stone-200 px-1 text-[9px] text-stone-600 dark:bg-stone-800 dark:text-stone-300">{group.track}</span> : null}
+                                                            <span className="shrink-0 text-[10px] text-stone-400">{groupItems.length}</span>
+                                                        </button>
+                                                        <button type="button" className="shrink-0 rounded p-0.5 text-stone-400 hover:bg-black/5 hover:text-stone-700 dark:hover:bg-white/10 dark:hover:text-stone-200" title={t("editor.media.copy")} onClick={() => copyGroup(group)}>
+                                                            <Copy className="size-3.5" />
+                                                        </button>
+                                                        <button type="button" className="shrink-0 rounded p-0.5 text-stone-400 hover:bg-black/5 hover:text-red-500 dark:hover:bg-white/10" title={t("editor.media.delete")} onClick={() => void deleteGroup(group)}>
+                                                            <Trash2 className="size-3.5" />
+                                                        </button>
+                                                    </div>
+                                                    {expanded ? <div className="mt-0.5 space-y-0.5 pl-4">{groupItems.map(renderMediaItem)}</div> : null}
                                                 </div>
-                                            ))}
-                                        </div>
-                                    ))
+                                            );
+                                        })}
+                                        {!mediaGroups.length && playlistGroups.length ? (
+                                            <div className="mb-2">
+                                                <div className="mb-1 px-1 text-[10px] text-stone-400">{t("editor.media.fallback")}</div>
+                                                {playlistGroups.map(([key, groupItems]) => (
+                                                    <div key={key} className="mb-2">
+                                                        <div className="mb-1 px-1 text-[10px] text-stone-400">{groupItems[0].eps} · {groupItems[0].shot}</div>
+                                                        {groupItems.map(renderMediaItem)}
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        ) : null}
+                                    </>
                                 )}
                             </div>
                         </div>
                     )}
                 </aside>
+                {sidebarOpen ? <div className="w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-amber-500/40" title={t("editor.sidebar.resize")} onPointerDown={beginSidebarResize} /> : null}
 
                 <section className="flex min-w-0 flex-1 flex-col">
                     <RoughCut
@@ -465,39 +1215,133 @@ export default function EditorPage() {
                         selectedItemId={currentId}
                         active
                         timelineSpec={timelineSpec}
+                        trackLabels={trackLabels}
                         onSelectItem={setCurrentId}
                         onActiveItemChange={setCurrentId}
+                        onClipsChange={() => setTimelineRevision((value) => value + 1)}
+                        onRequestReplace={setReplaceItemId}
+                        onSelectClip={setSelectedClip}
                     />
                 </section>
 
-                {mode === "review" ? (
-                    <aside className="flex w-72 shrink-0 flex-col border-l border-stone-200 dark:border-stone-800">
-                        <div className="flex h-10 shrink-0 items-center gap-2 border-b border-stone-200 px-3 text-xs font-medium dark:border-stone-800">
-                            {t("editor.notes")}
-                            <span className="ml-auto text-stone-500">{currentNotes.length}</span>
+                {attributesOpen ? (
+                    <aside className="flex w-80 shrink-0 flex-col border-l border-stone-200 dark:border-stone-800">
+                        <div className="flex h-10 shrink-0 items-center gap-1 border-b border-stone-200 px-2 text-xs font-medium dark:border-stone-800">
+                            {([
+                                ["attributes", t("editor.attributes.tabsAttributes")],
+                                ["notes", t("editor.notes")],
+                                ["cache", t("editor.attributes.tabsCache")],
+                            ] as const).map(([tab, label]) => (
+                                <button
+                                    key={tab}
+                                    type="button"
+                                    className={cn("rounded px-2 py-1", rightTab === tab ? "bg-stone-100 text-stone-950 dark:bg-stone-800 dark:text-stone-100" : "text-stone-500 hover:bg-black/5 dark:hover:bg-white/10")}
+                                    onClick={() => setRightTab(tab)}
+                                >
+                                    {label}
+                                </button>
+                            ))}
+                            {rightTab === "notes" ? <span className="text-[10px] text-stone-400">{currentNotes.length}</span> : null}
+                            <button type="button" className="ml-auto rounded px-1.5 text-stone-400 hover:bg-black/5 dark:hover:bg-white/10" onClick={() => setAttributesOpen(false)}>×</button>
                         </div>
-                        <div className="min-h-0 flex-1 overflow-auto p-2">
-                            <div className="space-y-2">
-                                <div className="text-[11px] text-stone-400">{current ? t("editor.noteAt", { title: current.title }) : t("editor.selectVersion")}</div>
-                                <Input.TextArea rows={3} value={noteText} onChange={(event) => setNoteText(event.target.value)} placeholder={t("editor.notePlaceholder")} disabled={!current} />
-                                <Button size="small" type="primary" disabled={!current || !noteText.trim()} onClick={addNote}>{t("editor.addNote")}</Button>
-                                <div className="space-y-1">
-                                    {currentNotes.length ? (
-                                        currentNotes.map((note) => (
-                                            <button key={note.id} type="button" className="w-full rounded border border-stone-200 px-2 py-1 text-left text-xs hover:bg-black/5 dark:border-stone-800 dark:hover:bg-white/5" onClick={() => playerRef.current?.seekSeconds(note.time)}>
-                                                <span className="mr-2 font-mono text-[10px] text-amber-600 dark:text-amber-400">{formatTimecode(note.time)}</span>
-                                                {note.text}
-                                            </button>
-                                        ))
-                                    ) : (
-                                        <div className="text-xs text-stone-400">{t("editor.noNotes")}</div>
-                                    )}
+                        <ShotVersions item={detailItem} onPick={(version) => { if (detailItem) void importShotVersion(detailItem, version, "pool"); }} />
+                        <div className="min-h-0 flex-1 overflow-auto p-3">
+                            {rightTab === "attributes" ? (
+                                detailItem ? (
+                                    <div className="space-y-3">
+                                        <div className="flex items-start gap-3">
+                                            <div className="grid h-16 w-24 shrink-0 place-items-center rounded border border-stone-200 bg-stone-100 text-stone-400 dark:border-stone-700 dark:bg-stone-900">
+                                                <MonitorPlay className="size-6" />
+                                            </div>
+                                            <div className="min-w-0">
+                                                <div className="truncate text-xs font-medium">{detailItem.title}</div>
+                                                <div className="mt-1 text-[10px] text-stone-400">{detailItem.eps} · {detailItem.shot}</div>
+                                                <span className={cn("mt-2 inline-block rounded-full border px-1.5 py-0.5 text-[10px]", detailApproval === "approved" ? "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300" : "border-orange-300 bg-orange-50 text-orange-700 dark:border-orange-800 dark:bg-orange-950/30 dark:text-orange-300")}>
+                                                    {detailApproval === "approved" ? t("editor.header.approved") : t("editor.header.pending")}
+                                                </span>
+                                            </div>
+                                        </div>
+                                        <div className="space-y-2">
+                                            {[
+                                                [t("editor.attributes.episode"), detailItem.eps],
+                                                [t("editor.attributes.shot"), detailItem.shot],
+                                                [t("editor.attributes.version"), detailItem.version ? `v${detailItem.version}` : "—"],
+                                                [t("editor.attributes.file"), detailItem.name],
+                                                [t("editor.attributes.type"), detailItem.kind === "placeholder" ? "—" : detailItem.importKind === "video" ? t("editor.video") : t("editor.image")],
+                                                [t("editor.attributes.size"), detailItem.size ? formatBytes(detailItem.size) : "—"],
+                                                [t("editor.attributes.source"), detailItem.storageKey ? t("editor.attributes.sourceUpload") : t("editor.attributes.sourceCgtw")],
+                                            ].map(([label, value]) => (
+                                                <div key={label} className="flex items-start justify-between gap-3 text-xs">
+                                                    <span className="shrink-0 text-stone-500">{label}</span>
+                                                    <span className="min-w-0 truncate text-right text-stone-700 dark:text-stone-200" title={value}>{value}</span>
+                                                </div>
+                                            ))}
+                                            {selectedClip ? (
+                                                <>
+                                                    <div className="flex items-start justify-between gap-3 text-xs">
+                                                        <span className="shrink-0 text-stone-500">{t("editor.attributes.track")}</span>
+                                                        <span className="text-stone-700 dark:text-stone-200">{selectedClip.track}</span>
+                                                    </div>
+                                                    <div className="flex items-start justify-between gap-3 text-xs">
+                                                        <span className="shrink-0 text-stone-500">{t("editor.attributes.position")}</span>
+                                                        <span className="font-mono text-stone-700 dark:text-stone-200">{formatTimecode(selectedClip.start / EDITOR_FPS)}</span>
+                                                    </div>
+                                                    <div className="flex items-start justify-between gap-3 text-xs">
+                                                        <span className="shrink-0 text-stone-500">{t("editor.attributes.duration")}</span>
+                                                        <span className="font-mono text-stone-700 dark:text-stone-200">{formatTimecode(selectedClip.duration / EDITOR_FPS)}</span>
+                                                    </div>
+                                                    <div className="flex items-start justify-between gap-3 text-xs">
+                                                        <span className="shrink-0 text-stone-500">{t("editor.attributes.inPoint")}</span>
+                                                        <span className="font-mono text-stone-700 dark:text-stone-200">{formatTimecode(selectedClip.inPoint / EDITOR_FPS)}</span>
+                                                    </div>
+                                                </>
+                                            ) : null}
+                                        </div>
+                                        <div className="space-y-2 border-t border-stone-200 pt-2 dark:border-stone-800">
+                                            <div className="flex items-center justify-between gap-3 text-xs text-stone-400">
+                                                <span>{t("editor.attributes.volume")}</span>
+                                                <span className="rounded bg-stone-100 px-1 text-[10px] dark:bg-stone-800">{t("editor.attributes.reserved")}</span>
+                                            </div>
+                                            <div className="flex items-center justify-between gap-3 text-xs text-stone-400">
+                                                <span>{t("editor.attributes.fade")}</span>
+                                                <span className="rounded bg-stone-100 px-1 text-[10px] dark:bg-stone-800">{t("editor.attributes.reserved")}</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("editor.attributes.empty")} />
+                                )
+                            ) : rightTab === "notes" ? (
+                                <div className="space-y-2">
+                                    <div className="text-[11px] text-stone-400">{current ? t("editor.noteAt", { title: current.title }) : t("editor.selectVersion")}</div>
+                                    <Input.TextArea rows={3} value={noteText} onChange={(event) => setNoteText(event.target.value)} placeholder={t("editor.notePlaceholder")} disabled={!current} />
+                                    <Button size="small" type="primary" disabled={!current || !noteText.trim()} onClick={addNote}>{t("editor.addNote")}</Button>
+                                    <div className="space-y-1">
+                                        {currentNotes.length ? (
+                                            currentNotes.map((note) => (
+                                                <button key={note.id} type="button" className="w-full rounded border border-stone-200 px-2 py-1 text-left text-xs hover:bg-black/5 dark:border-stone-800 dark:hover:bg-white/5" onClick={() => playerRef.current?.seekSeconds(note.time)}>
+                                                    <span className="mr-2 font-mono text-[10px] text-amber-600 dark:text-amber-400">{formatTimecode(note.time)}</span>
+                                                    {note.text}
+                                                </button>
+                                            ))
+                                        ) : (
+                                            <div className="text-xs text-stone-400">{t("editor.noNotes")}</div>
+                                        )}
+                                    </div>
                                 </div>
-                            </div>
+                            ) : (
+                                <div className="space-y-2 text-xs text-stone-500">
+                                    <div className="font-medium text-stone-700 dark:text-stone-200">{t("editor.attributes.cacheTitle")}</div>
+                                    <div className="leading-5">{t("editor.attributes.cacheHint")}</div>
+                                </div>
+                            )}
                         </div>
                     </aside>
                 ) : null}
             </div>
+            <VersionPickerDialog open={!!replaceItemId} item={replaceItem} onClose={() => setReplaceItemId("")} onPick={(version) => { if (replaceItem) void importShotVersion(replaceItem, version, "timeline"); }} />
+            <ManualImportDialog open={manualOpen} db={db} episodes={episodes} defaultEps={current?.eps || episodes[0] || ""} onClose={() => setManualOpen(false)} onImport={importManual} />
+            <EditorSubmitDialog open={submitOpen} item={current} onClose={() => setSubmitOpen(false)} />
         </main>
     );
 }
