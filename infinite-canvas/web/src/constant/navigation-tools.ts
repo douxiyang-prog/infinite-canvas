@@ -1,4 +1,4 @@
-import { Clapperboard, FileText, FolderKanban, ImagePlus, Images, Maximize2, Settings2, Video } from "lucide-react";
+import { Clapperboard, FileText, FolderKanban, ImagePlus, Images, Maximize2, MonitorPlay, Settings2, Video } from "lucide-react";
 
 export const navigationTools = [
     {
@@ -12,6 +12,10 @@ export const navigationTools = [
     {
         slug: "cgtw",
         icon: Clapperboard,
+    },
+    {
+        slug: "editor",
+        icon: MonitorPlay,
     },
     {
         slug: "image",

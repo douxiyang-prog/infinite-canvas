@@ -1,0 +1,60 @@
+import type { CgtwTask } from "@/services/api/cgtw";
+
+import type { ReviewItem } from "./types";
+
+export const EDITOR_FPS = 25;
+
+export function formatTimecode(seconds: number, fps = EDITOR_FPS) {
+    const total = Math.max(0, seconds);
+    const whole = Math.floor(total);
+    const frames = Math.floor((total - whole) * fps);
+    const hh = Math.floor(whole / 3600);
+    const mm = Math.floor((whole % 3600) / 60);
+    const ss = whole % 60;
+    return [hh, mm, ss, frames].map((value) => String(value).padStart(2, "0")).join(":");
+}
+
+export function formatBytes(bytes = 0) {
+    if (bytes >= 1048576) return `${(bytes / 1048576).toFixed(1)} MB`;
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+export function readMediaDuration(url: string, kind: "video" | "audio"): Promise<number> {
+    return new Promise((resolve) => {
+        const media = document.createElement(kind);
+        media.preload = "metadata";
+        media.onloadedmetadata = () => resolve(Number.isFinite(media.duration) ? media.duration : 5);
+        media.onerror = () => resolve(5);
+        media.src = url;
+    });
+}
+
+export async function mapLimit<T, R>(values: T[], limit: number, task: (value: T) => Promise<R>) {
+    const results = new Array<R>(values.length);
+    let index = 0;
+    const workers = Array.from({ length: Math.min(Math.max(1, limit), values.length) }, async () => {
+        while (index < values.length) {
+            const current = index;
+            index += 1;
+            results[current] = await task(values[current]);
+        }
+    });
+    await Promise.all(workers);
+    return results;
+}
+
+export function groupByShot(tasks: CgtwTask[]) {
+    const groups = new Map<string, CgtwTask[]>();
+    for (const task of tasks) {
+        const shot = task.shot || task.id;
+        groups.set(shot, [...(groups.get(shot) ?? []), task]);
+    }
+    return [...groups.entries()]
+        .map(([shot, items]) => ({ shot, tasks: items }))
+        .sort((a, b) => a.shot.localeCompare(b.shot, undefined, { numeric: true }));
+}
+
+export function mergeReviewItems(previous: ReviewItem[], next: ReviewItem[]) {
+    const seen = new Set(previous.map((item) => item.id));
+    return [...previous, ...next.filter((item) => !seen.has(item.id))];
+}

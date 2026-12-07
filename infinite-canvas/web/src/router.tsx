@@ -10,6 +10,7 @@ import CanvasPage from "@/pages/canvas";
 import CanvasProjectPage from "@/pages/canvas/project";
 import CgtwPage from "@/pages/cgtw";
 import CgtwCanvasPage from "@/pages/cgtw/canvas";
+import EditorPage from "@/pages/editor";
 import HomePage from "@/pages/home";
 import ImagePage from "@/pages/image";
 import LoginPage from "@/pages/login";
@@ -46,6 +47,7 @@ export const router = createBrowserRouter([
                     { path: "/canvas", element: <CanvasPage /> },
                     { path: "/cgtw", element: <CgtwPage /> },
                     { path: "/cgtw/:id", element: <CgtwCanvasPage /> },
+                    { path: "/editor", element: <EditorPage /> },
                     { path: "/projects", element: <ProjectsPage /> },
                     { path: "/projects/:projectId", element: <ProjectDetailPage /> },
                     { path: "/projects/:projectId/assets", element: <ProjectAssetsPage /> },

@@ -1,0 +1,7 @@
+#boot-loading {
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    color: #a3a3a3;
+    font: 14px/1.6 "Microsoft YaHei", sans-serif;
+}
