@@ -1,3 +1,12 @@
+export type EditorProjectMeta = {
+    id: string;
+    title: string;
+    projectDb: string;
+    projectCode: string;
+    eps: string;
+    version: number;
+};
+
 export type ReviewItem = {
     id: string;
     kind: "file" | "placeholder";
@@ -15,6 +24,7 @@ export type ReviewItem = {
     url?: string;
     sourcePath?: string;
     storageKey?: string;
+    proxyStorageKey?: string;
     size?: number;
     mtime?: string;
 };

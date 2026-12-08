@@ -1,6 +1,6 @@
 {
   "name": "@basketikun/canvas-agent-manager",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "private": true,
   "description": "Desktop manager for Infinite Canvas Agent",
   "main": "dist/main.js",

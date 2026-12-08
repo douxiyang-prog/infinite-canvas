@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { App, Button } from "antd";
-import { Download, Eye, EyeOff, Pause, Play, Plus, Scissors, SkipBack, SkipForward, Trash2, ZoomIn, ZoomOut } from "lucide-react";
+import { App, Button, InputNumber, Modal } from "antd";
+import { Download, Eye, EyeOff, MoveHorizontal, Pause, Play, Plus, Redo2, Scissors, SkipBack, SkipForward, Trash2, Undo2, ZoomIn, ZoomOut } from "lucide-react";
 import { nanoid } from "nanoid";
 
 import { cn } from "@/lib/utils";
@@ -9,6 +9,7 @@ import { useThemeStore } from "@/stores/use-theme-store";
 
 import { EDITOR_FPS, formatTimecode, readMediaDuration } from "./utils";
 import { clipColorClass } from "./clip-colors";
+import { clipsAfter, clipsBefore, clipsInRange, moveClipGroup, shiftClipsAfter } from "./timeline-selection";
 import type { ReviewItem, TimelineClip, TimelineSpec } from "./types";
 
 const peakCache = new Map<string, number[]>();
@@ -43,7 +44,12 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
     const theme = useThemeStore((state) => state.theme);
     const { t } = useTranslation();
     const [clips, setClips] = useState<TimelineClip[]>([]);
-    const [selectedClipId, setSelectedClipId] = useState("");
+    const [selectedClipIds, setSelectedClipIds] = useState<Set<string>>(() => new Set());
+    const [primaryClipId, setPrimaryClipId] = useState("");
+    const [marquee, setMarquee] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+    const [gapOpen, setGapOpen] = useState(false);
+    const [gapSeconds, setGapSeconds] = useState(1);
+    const [historyVersion, setHistoryVersion] = useState(0);
     const [playhead, setPlayhead] = useState(0);
     const [playing, setPlaying] = useState(false);
     const [pxPerFrame, setPxPerFrame] = useState(2);
@@ -55,10 +61,19 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
     const hiddenTracksRef = useRef(hiddenTracks);
     hiddenTracksRef.current = hiddenTracks;
     const clipsRef = useRef(clips);
+    const pastRef = useRef<TimelineClip[][]>([]);
+    const futureRef = useRef<TimelineClip[][]>([]);
     const playingRef = useRef(playing);
     const pxRef = useRef(pxPerFrame);
     const totalFramesRef = useRef(0);
     const programVideo = useRef<HTMLVideoElement>(null);
+    const programFrameRef = useRef<HTMLCanvasElement>(null);
+    const preloadVideoRef = useRef<HTMLVideoElement>(null);
+    const lanesRef = useRef<HTMLDivElement>(null);
+    const [frameHold, setFrameHold] = useState(false);
+    const lastProgramClipIdRef = useRef("");
+    const pendingVideoSeekRef = useRef<number | null>(null);
+    const videoSeekTimerRef = useRef(0);
     const itemById = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
 
     useEffect(() => {
@@ -87,6 +102,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                 if (cancelled) return;
             }
             if (cancelled) return;
+            clearHistory();
             setClips((previous) => [...previous.filter((clip) => clip.track !== targetTrack), ...built]);
             if (targetTrack !== "V1") {
                 setExtraTracks((previous) => new Set([...previous, targetTrack]));
@@ -96,7 +112,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                 next.delete(targetTrack);
                 return next;
             });
-            setSelectedClipId(built[0]?.id ?? "");
+            selectOnly(built[0]?.id ?? "");
             setPlayhead(0);
             setBuilding(false);
         })();
@@ -147,7 +163,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         if (!target) return;
         const targetItem = itemById.get(target.itemId);
         if (targetItem?.id === selected.id) return;
-        setClips((previous) => previous.map((clip) => (clip.id === target.id ? { ...clip, itemId: selected.id } : clip)));
+        commitClips((previous) => previous.map((clip) => (clip.id === target.id ? { ...clip, itemId: selected.id } : clip)));
         if (!active || active.id !== target.id) setPlayhead(target.start);
     }, [selectedItemId, mode, itemById]);
 
@@ -155,7 +171,68 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         if (mode === "review" && activeClip) onActiveItemChange?.(activeClip.itemId);
     }, [mode, activeClip?.itemId, onActiveItemChange]);
     const timelineWidth = Math.max(900, totalFrames * pxPerFrame + 240);
-    const selectedClip = clips.find((clip) => clip.id === selectedClipId) ?? null;
+    const selectedClip = clips.find((clip) => clip.id === primaryClipId) ?? null;
+
+    const selectOnly = (id: string) => {
+        setSelectedClipIds(new Set(id ? [id] : []));
+        setPrimaryClipId(id);
+    };
+
+    const selectClip = (id: string, additive: boolean) => {
+        if (!additive) {
+            selectOnly(id);
+            return;
+        }
+        setSelectedClipIds((previous) => {
+            const next = new Set(previous);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+        });
+        setPrimaryClipId(id);
+    };
+
+    const clearSelection = () => {
+        setSelectedClipIds(new Set());
+        setPrimaryClipId("");
+    };
+
+    const pushHistory = () => {
+        pastRef.current = [...pastRef.current, clipsRef.current.map((clip) => ({ ...clip }))].slice(-3);
+        futureRef.current = [];
+        setHistoryVersion((value) => value + 1);
+    };
+
+    const commitClips = (update: TimelineClip[] | ((previous: TimelineClip[]) => TimelineClip[])) => {
+        pushHistory();
+        setClips(update);
+    };
+
+    const clearHistory = () => {
+        pastRef.current = [];
+        futureRef.current = [];
+        setHistoryVersion((value) => value + 1);
+    };
+
+    const undo = () => {
+        const previous = pastRef.current[pastRef.current.length - 1];
+        if (!previous) return;
+        futureRef.current = [...futureRef.current, clipsRef.current.map((clip) => ({ ...clip }))].slice(-3);
+        pastRef.current = pastRef.current.slice(0, -1);
+        setClips(previous);
+        selectOnly(previous[0]?.id ?? "");
+        setHistoryVersion((value) => value + 1);
+    };
+
+    const redo = () => {
+        const next = futureRef.current[futureRef.current.length - 1];
+        if (!next) return;
+        pastRef.current = [...pastRef.current, clipsRef.current.map((clip) => ({ ...clip }))].slice(-3);
+        futureRef.current = futureRef.current.slice(0, -1);
+        setClips(next);
+        selectOnly(next[0]?.id ?? "");
+        setHistoryVersion((value) => value + 1);
+    };
 
     useEffect(() => {
         onSelectClip?.(selectedClip);
@@ -179,25 +256,97 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         if (!activeItem || activeItem.importKind !== "video" || !activeItem.url) {
             video.pause();
             video.removeAttribute("src");
+            lastProgramClipIdRef.current = "";
+            setFrameHold(false);
             return;
         }
-        if (video.getAttribute("src") !== activeItem.url) video.src = activeItem.url;
+        let revealTimer = 0;
+        const reveal = () => setFrameHold(false);
+        const clipChanged = Boolean(activeClip && lastProgramClipIdRef.current && lastProgramClipIdRef.current !== activeClip.id);
+        lastProgramClipIdRef.current = activeClip?.id ?? "";
+        if (clipChanged) {
+            pendingVideoSeekRef.current = null;
+            if (videoSeekTimerRef.current) {
+                window.clearTimeout(videoSeekTimerRef.current);
+                videoSeekTimerRef.current = 0;
+            }
+        }
+        if (clipChanged || video.getAttribute("src") !== activeItem.url) {
+            const canvas = programFrameRef.current;
+            if (canvas && video.videoWidth && video.videoHeight) {
+                canvas.width = video.videoWidth;
+                canvas.height = video.videoHeight;
+                canvas.getContext("2d")?.drawImage(video, 0, 0);
+                setFrameHold(true);
+            }
+            if (video.getAttribute("src") !== activeItem.url) {
+                pendingVideoSeekRef.current = null;
+                if (videoSeekTimerRef.current) {
+                    window.clearTimeout(videoSeekTimerRef.current);
+                    videoSeekTimerRef.current = 0;
+                }
+                video.src = activeItem.url;
+            }
+        }
         const seek = () => {
             const clip = activeClip;
             if (!clip) return;
             const target = (clip.inPoint + Math.max(0, playheadRef.current - clip.start)) / EDITOR_FPS;
-            video.currentTime = Math.max(0, Math.min(target, video.duration || target));
+            const clamped = Math.max(0, Math.min(target, video.duration || target));
+            video.currentTime = clamped;
+            if (clamped <= 0.1) {
+                if (video.readyState >= 2) reveal();
+                else video.addEventListener("loadeddata", reveal, { once: true });
+            }
             if (playingRef.current) void video.play().catch(() => {});
+            revealTimer = window.setTimeout(reveal, 600);
         };
+        video.addEventListener("seeked", reveal, { once: true });
         if (video.readyState >= 1) seek();
         else video.addEventListener("loadedmetadata", seek, { once: true });
-        return () => video.removeEventListener("loadedmetadata", seek);
+        return () => {
+            video.removeEventListener("loadedmetadata", seek);
+            video.removeEventListener("seeked", reveal);
+            video.removeEventListener("loadeddata", reveal);
+            if (revealTimer) window.clearTimeout(revealTimer);
+        };
     }, [activeItem?.id, activeClip?.id]);
+
+    useEffect(() => {
+        if (activeItem?.importKind !== "video") setFrameHold(false);
+    }, [activeItem?.id, activeItem?.importKind]);
+
+    useEffect(() => {
+        const preload = preloadVideoRef.current;
+        if (!preload) return;
+        if (!playing || !activeClip) {
+            preload.removeAttribute("src");
+            return;
+        }
+        const currentItem = itemById.get(activeClip.itemId);
+        const next = clipsRef.current
+            .filter((clip) => clip.id !== activeClip.id && clip.start >= activeClip.start + activeClip.duration && visibleVideoTracks.includes(clip.track as "V1" | "V2" | "V3"))
+            .sort((a, b) => a.start - b.start)[0];
+        const nextItem = next ? itemById.get(next.itemId) : null;
+        if (nextItem?.importKind === "video" && nextItem.url && nextItem.url !== currentItem?.url) {
+            preload.src = nextItem.url;
+            preload.load();
+        } else {
+            preload.removeAttribute("src");
+        }
+    }, [activeClip?.id, playing, itemById, visibleVideoTracks]);
 
     useEffect(() => {
         if (!playing) {
             programVideo.current?.pause();
             return;
+        }
+        if (pendingVideoSeekRef.current !== null) {
+            pendingVideoSeekRef.current = null;
+            if (videoSeekTimerRef.current) {
+                window.clearTimeout(videoSeekTimerRef.current);
+                videoSeekTimerRef.current = 0;
+            }
         }
         let raf = 0;
         let last = performance.now();
@@ -237,6 +386,27 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         return () => cancelAnimationFrame(raf);
     }, [playing, activeClip]);
 
+    function flushVideoSeek() {
+        if (videoSeekTimerRef.current) {
+            window.clearTimeout(videoSeekTimerRef.current);
+            videoSeekTimerRef.current = 0;
+        }
+        const video = programVideo.current;
+        const target = pendingVideoSeekRef.current;
+        if (!video || target === null) return;
+        if (video.seeking) {
+            videoSeekTimerRef.current = window.setTimeout(flushVideoSeek, 80);
+            return;
+        }
+        pendingVideoSeekRef.current = null;
+        video.currentTime = Math.max(0, Math.min(target, video.duration || target));
+    }
+
+    const scheduleVideoSeek = (target: number) => {
+        pendingVideoSeekRef.current = target;
+        if (!videoSeekTimerRef.current) videoSeekTimerRef.current = window.setTimeout(flushVideoSeek, 80);
+    };
+
     const seek = (frame: number) => {
         const next = Math.max(0, Math.min(frame, totalFramesRef.current));
         setPlaying(false);
@@ -246,7 +416,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         const item = clip ? itemById.get(clip.itemId) : null;
         if (clip && video && item?.importKind === "video" && item.url && video.getAttribute("src") === item.url) {
             const target = (clip.inPoint + Math.max(0, next - clip.start)) / EDITOR_FPS;
-            video.currentTime = Math.max(0, Math.min(target, video.duration || target));
+            scheduleVideoSeek(Math.max(0, Math.min(target, video.duration || target)));
         }
     };
 
@@ -256,6 +426,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         getClips: () => clipsRef.current,
         getPlayhead: () => playheadRef.current,
         setState: (nextClips: TimelineClip[], nextPlayhead: number) => {
+            clearHistory();
             setClips(nextClips);
             setExtraTracks((previous) => {
                 const next = new Set(previous);
@@ -264,7 +435,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                 }
                 return next;
             });
-            setSelectedClipId("");
+            clearSelection();
             setPlayhead(nextPlayhead);
             setPlaying(false);
         },
@@ -304,8 +475,8 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         const track: "V1" | "A1" = sourceItem.importKind === "audio" ? "A1" : "V1";
         const start = clipsRef.current.filter((clip) => clip.track === track).reduce((max, clip) => Math.max(max, clip.start + clip.duration), 0);
         const clip: TimelineClip = { id: nanoid(), itemId: sourceItem.id, track, start, duration: frames, inPoint: 0, label: sourceItem.title, sourcePath: sourceItem.sourcePath };
-        setClips((previous) => [...previous, clip]);
-        setSelectedClipId(clip.id);
+        commitClips((previous) => [...previous, clip]);
+        selectOnly(clip.id);
         message.success(t("editor.messages.addedTo", { track }));
     };
 
@@ -327,19 +498,45 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
             duration: selectedClip.duration - leftDuration,
             inPoint: selectedClip.inPoint + leftDuration,
         };
-        setClips((previous) => previous.map((clip) => (clip.id === selectedClip.id ? { ...clip, duration: leftDuration } : clip)).concat(right));
-        setSelectedClipId(right.id);
+        commitClips((previous) => previous.map((clip) => (clip.id === selectedClip.id ? { ...clip, duration: leftDuration } : clip)).concat(right));
+        selectOnly(right.id);
     };
 
     const remove = () => {
-        if (!selectedClipId) return;
-        setClips((previous) => previous.filter((clip) => clip.id !== selectedClipId));
-        setSelectedClipId("");
+        if (!selectedClipIds.size) return;
+        commitClips((previous) => previous.filter((clip) => !selectedClipIds.has(clip.id)));
+        clearSelection();
     };
 
-    const snapFrame = (value: number, excludeId?: string) => {
+    const selectAll = () => {
+        const all = clipsRef.current;
+        setSelectedClipIds(new Set(all.map((clip) => clip.id)));
+        setPrimaryClipId(all[0]?.id ?? "");
+    };
+
+    const selectBefore = () => {
+        const hit = clipsBefore(clipsRef.current, playheadRef.current);
+        setSelectedClipIds(new Set(hit.map((clip) => clip.id)));
+        setPrimaryClipId(hit[0]?.id ?? "");
+    };
+
+    const selectAfter = () => {
+        const hit = clipsAfter(clipsRef.current, playheadRef.current);
+        setSelectedClipIds(new Set(hit.map((clip) => clip.id)));
+        setPrimaryClipId(hit[0]?.id ?? "");
+    };
+
+    const insertGap = () => {
+        const frames = Math.max(1, Math.round(gapSeconds * EDITOR_FPS));
+        const at = Math.round(playheadRef.current);
+        commitClips((previous) => shiftClipsAfter(previous, at, frames));
+        setGapOpen(false);
+    };
+
+    const snapFrame = (value: number, excludeIds?: Set<string> | string) => {
+        const excluded = typeof excludeIds === "string" ? new Set([excludeIds]) : excludeIds;
         const threshold = 6 / Math.max(0.5, pxRef.current);
-        const candidates = [0, Math.round(playheadRef.current), ...clipsRef.current.filter((clip) => clip.id !== excludeId).flatMap((clip) => [clip.start, clip.start + clip.duration])];
+        const candidates = [0, Math.round(playheadRef.current), ...clipsRef.current.filter((clip) => !excluded?.has(clip.id)).flatMap((clip) => [clip.start, clip.start + clip.duration])];
         let best = Math.round(value);
         let distance = threshold;
         for (const candidate of candidates) {
@@ -355,17 +552,43 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
     const beginClipDrag = (event: ReactPointerEvent, clip: TimelineClip, mode: "move" | "trim-l" | "trim-r") => {
         event.preventDefault();
         event.stopPropagation();
-        setSelectedClipId(clip.id);
+        const groupIds = mode === "move" && selectedClipIds.has(clip.id) ? new Set(selectedClipIds) : new Set([clip.id]);
+        if (groupIds.size === 1 && groupIds.has(clip.id)) selectOnly(clip.id);
+        else setPrimaryClipId(clip.id);
+        const origins = new Map(clipsRef.current.filter((item) => groupIds.has(item.id)).map((item) => [item.id, { ...item }]));
+        const minStart = Math.min(...[...origins.values()].map((item) => item.start));
+        const startRow = trackRows.indexOf(clip.track);
         const startX = event.clientX;
+        let recorded = false;
+        const record = () => {
+            if (recorded) return;
+            recorded = true;
+            pushHistory();
+        };
         const origin = { ...clip };
         const move = (moveEvent: PointerEvent) => {
             const delta = Math.round((moveEvent.clientX - startX) / pxRef.current);
             if (mode === "move") {
-                const nextStart = Math.max(0, snapFrame(origin.start + delta, clip.id));
-                setClips((previous) => previous.map((item) => (item.id === clip.id ? { ...item, start: nextStart } : item)));
+                record();
+                const target = snapFrame(minStart + delta, groupIds);
+                const nextDelta = Math.max(-minStart, target - minStart);
+                let rowDelta = 0;
+                const container = lanesRef.current;
+                const originList = [...origins.values()];
+                const videoOrigins = originList.filter((item) => item.track !== "A1");
+                if (container && videoOrigins.length === originList.length && videoOrigins.length) {
+                    const rect = container.getBoundingClientRect();
+                    const targetRow = Math.max(0, Math.min(trackRows.length - 1, Math.floor((moveEvent.clientY - rect.top - 24) / 40)));
+                    const videoRows = trackRows.map((track, index) => (track === "A1" ? -1 : index)).filter((index) => index >= 0);
+                    const minOriginRow = Math.min(...videoOrigins.map((item) => trackRows.indexOf(item.track)));
+                    const maxOriginRow = Math.max(...videoOrigins.map((item) => trackRows.indexOf(item.track)));
+                    rowDelta = Math.max(Math.min(...videoRows) - minOriginRow, Math.min(Math.max(...videoRows) - maxOriginRow, targetRow - startRow));
+                }
+                setClips((previous) => moveClipGroup(previous, origins, nextDelta, trackRows, rowDelta));
                 return;
             }
             if (mode === "trim-l") {
+                record();
                 const minStart = Math.max(0, origin.start - origin.inPoint);
                 const maxStart = origin.start + origin.duration - 1;
                 const nextStart = Math.min(maxStart, Math.max(minStart, snapFrame(origin.start + delta, clip.id)));
@@ -375,6 +598,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                 );
                 return;
             }
+            record();
             const end = Math.max(origin.start + 1, snapFrame(origin.start + origin.duration + delta, clip.id));
             setClips((previous) => previous.map((item) => (item.id === clip.id ? { ...item, duration: end - origin.start } : item)));
         };
@@ -398,6 +622,51 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         const up = () => {
             window.removeEventListener("pointermove", move);
             window.removeEventListener("pointerup", up);
+            flushVideoSeek();
+        };
+        window.addEventListener("pointermove", move);
+        window.addEventListener("pointerup", up);
+    };
+
+    const beginMarquee = (event: ReactPointerEvent<HTMLDivElement>) => {
+        if (event.button !== 0) return;
+        if ((event.target as HTMLElement).closest("[data-timeline-clip]")) return;
+        const container = lanesRef.current;
+        if (!container) return;
+        event.preventDefault();
+        const rect = container.getBoundingClientRect();
+        const startX = event.clientX - rect.left;
+        const startY = event.clientY - rect.top - 24;
+        const additive = event.ctrlKey || event.metaKey || event.shiftKey;
+        let moved = false;
+        const move = (moveEvent: PointerEvent) => {
+            const x = moveEvent.clientX - rect.left;
+            const y = moveEvent.clientY - rect.top - 24;
+            if (Math.abs(x - startX) > 2 || Math.abs(y - startY) > 2) moved = true;
+            setMarquee({ left: Math.min(startX, x), top: Math.min(startY, y), width: Math.abs(x - startX), height: Math.abs(y - startY) });
+        };
+        const up = (upEvent: PointerEvent) => {
+            window.removeEventListener("pointermove", move);
+            window.removeEventListener("pointerup", up);
+            setMarquee(null);
+            const endX = upEvent.clientX - rect.left;
+            const endY = upEvent.clientY - rect.top - 24;
+            if (!moved) {
+                if (!additive) clearSelection();
+                return;
+            }
+            const startFrame = Math.max(0, Math.floor(Math.min(startX, endX) / pxRef.current));
+            const endFrame = Math.max(0, Math.ceil(Math.max(startX, endX) / pxRef.current));
+            const minRow = Math.max(0, Math.floor(Math.min(startY, endY) / 40));
+            const maxRow = Math.min(trackRows.length - 1, Math.max(0, Math.floor(Math.max(startY, endY) / 40)));
+            const hit = clipsInRange(clipsRef.current, { startFrame, endFrame, minRow, maxRow }, trackRows);
+            const ids = hit.map((clip) => clip.id);
+            if (additive) {
+                setSelectedClipIds((previous) => new Set([...previous, ...ids]));
+            } else {
+                setSelectedClipIds(new Set(ids));
+            }
+            setPrimaryClipId(ids[0] || "");
         };
         window.addEventListener("pointermove", move);
         window.addEventListener("pointerup", up);
@@ -406,6 +675,17 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
             if (!active || event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
+                event.preventDefault();
+                if (event.shiftKey) redo();
+                else undo();
+                return;
+            }
+            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "y") {
+                event.preventDefault();
+                redo();
+                return;
+            }
             if (mode === "review" && (event.key === "n" || event.key === "p")) {
                 event.preventDefault();
                 const clip = activeClip;
@@ -429,6 +709,12 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
             } else if (editable && (event.key === "Delete" || event.key === "Backspace")) {
                 event.preventDefault();
                 remove();
+            } else if (editable && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
+                event.preventDefault();
+                setSelectedClipIds(new Set(clipsRef.current.map((clip) => clip.id)));
+                setPrimaryClipId(clipsRef.current[0]?.id ?? "");
+            } else if (event.key === "Escape") {
+                clearSelection();
             } else if (event.key === "ArrowLeft") {
                 event.preventDefault();
                 step(-1);
@@ -439,7 +725,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         };
         window.addEventListener("keydown", onKey);
         return () => window.removeEventListener("keydown", onKey);
-    }, [active, playing, selectedClipId, selectedClip, clips, mode, activeClip, items, itemById, editable, onSelectItem]);
+    }, [active, playing, selectedClipIds, selectedClip, clips, mode, activeClip, items, itemById, editable, onSelectItem, historyVersion]);
 
     const secondWidth = pxPerFrame * EDITOR_FPS;
     const labelEvery = secondWidth >= 100 ? 1 : secondWidth >= 50 ? 2 : 5;
@@ -493,7 +779,10 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                                 <span className="text-xs text-stone-600">{activeItem.shot}</span>
                             </div>
                         ) : activeItem?.importKind === "video" && activeItem.url ? (
-                            <video ref={programVideo} src={activeItem.url} playsInline className="h-full w-full bg-black object-contain" />
+                            <>
+                                <video ref={programVideo} playsInline className="h-full w-full bg-black object-contain" />
+                                <canvas ref={programFrameRef} className={cn("pointer-events-none absolute inset-0 h-full w-full bg-black object-contain", frameHold ? "opacity-100" : "opacity-0")} />
+                            </>
                         ) : activeItem?.importKind === "image" && activeItem.url ? (
                             <img src={activeItem.url} alt={activeItem.title} className="h-full w-full bg-black object-contain" />
                         ) : (
@@ -530,6 +819,12 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                 <div className="flex h-9 shrink-0 items-center gap-1 border-b border-stone-200 px-2 text-[11px] text-stone-500 dark:border-stone-800 dark:text-stone-400">
                     {editable ? (
                         <>
+                            <button type="button" className="grid size-6 place-items-center rounded hover:bg-black/5 disabled:opacity-30 dark:hover:bg-white/10" title={t("editor.rough.undo")} disabled={!pastRef.current.length} onClick={undo}>
+                                <Undo2 className="size-3.5" />
+                            </button>
+                            <button type="button" className="grid size-6 place-items-center rounded hover:bg-black/5 disabled:opacity-30 dark:hover:bg-white/10" title={t("editor.rough.redo")} disabled={!futureRef.current.length} onClick={redo}>
+                                <Redo2 className="size-3.5" />
+                            </button>
                             <button type="button" className="flex items-center gap-1 rounded px-1.5 py-1 hover:bg-black/5 dark:hover:bg-white/10" onClick={split}>
                                 <Scissors className="size-3.5" /> {t("editor.rough.split")}
                             </button>
@@ -563,8 +858,20 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                     >
                         <Plus className="size-3.5" />
                     </button>
+                    <button type="button" className="flex items-center gap-1 rounded px-1.5 py-1 text-[10px] hover:bg-black/5 dark:hover:bg-white/10" title={t("editor.rough.insertGap")} onClick={() => setGapOpen(true)}>
+                        <MoveHorizontal className="size-3.5" /> {t("editor.rough.insertGap")}
+                    </button>
                     <button type="button" className="flex items-center gap-1 rounded px-1.5 py-1 text-[10px] hover:bg-black/5 disabled:opacity-30 dark:hover:bg-white/10" title={t("editor.rough.exportXml")} disabled={!clips.length} onClick={onExportXml}>
                         <Download className="size-3.5" /> XML
+                    </button>
+                    <button type="button" className="rounded px-1.5 py-1 text-[10px] hover:bg-black/5 disabled:opacity-30 dark:hover:bg-white/10" title={t("editor.rough.selectAll")} disabled={!clips.length} onClick={selectAll}>
+                        {t("editor.rough.selectAll")}
+                    </button>
+                    <button type="button" className="grid size-6 place-items-center rounded text-[11px] hover:bg-black/5 disabled:opacity-30 dark:hover:bg-white/10" title={t("editor.rough.selectBefore")} disabled={!clips.length} onClick={selectBefore}>
+                        [
+                    </button>
+                    <button type="button" className="grid size-6 place-items-center rounded text-[11px] hover:bg-black/5 disabled:opacity-30 dark:hover:bg-white/10" title={t("editor.rough.selectAfter")} disabled={!clips.length} onClick={selectAfter}>
+                        ]
                     </button>
                     <span className="ml-auto">{t("editor.rough.zoom")}</span>
                     <button type="button" className="grid size-6 place-items-center rounded hover:bg-black/5 dark:hover:bg-white/10" onClick={() => setPxPerFrame((value) => Math.max(0.5, value - 0.5))}>
@@ -604,7 +911,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                                 );
                             })}
                         </div>
-                        <div className="relative min-w-0 flex-1" style={{ width: timelineWidth }}>
+                        <div ref={lanesRef} className="relative min-w-0 flex-1" style={{ width: timelineWidth }}>
                             <div className="relative h-6 cursor-ew-resize border-b border-stone-200 dark:border-stone-800" style={gridStyle} onPointerDown={beginScrub}>
                                 {labels.map((second) => (
                                     <span key={second} className="absolute top-0.5 -translate-x-1/2 text-[10px] text-stone-500" style={{ left: second * secondWidth }}>
@@ -616,15 +923,16 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                                 const hidden = hiddenTracks.has(track);
                                 const audio = track === "A1";
                                 return (
-                                    <div key={track} className={cn("relative h-10 border-b border-stone-200 dark:border-stone-800", hidden && "opacity-40")} style={gridStyle}>
+                                    <div key={track} className={cn("relative h-10 border-b border-stone-200 dark:border-stone-800", hidden && "opacity-40")} style={gridStyle} onPointerDown={beginMarquee}>
                                         {clips.filter((clip) => clip.track === track).map((clip) => {
                                             const item = itemById.get(clip.itemId);
-                                            return <ClipView key={clip.id} clip={clip} item={item} selected={selectedClipId === clip.id} editable={editable} pxPerFrame={pxPerFrame} onSelect={() => setSelectedClipId(clip.id)} onPick={() => { setPlaying(false); setPlayhead(clip.start); }} onLoad={() => { setSelectedClipId(clip.id); onSelectItem(clip.itemId); }} onReplace={() => onRequestReplace?.(clip.itemId)} onDrag={beginClipDrag} audio={audio} />;
+                                            return <ClipView key={clip.id} clip={clip} item={item} selected={selectedClipIds.has(clip.id)} editable={editable} pxPerFrame={pxPerFrame} onSelect={(additive) => selectClip(clip.id, !!additive)} onPick={() => { setPlaying(false); setPlayhead(clip.start); }} onLoad={() => { selectOnly(clip.id); onSelectItem(clip.itemId); }} onReplace={() => onRequestReplace?.(clip.itemId)} onDrag={beginClipDrag} audio={audio} />;
                                         })}
                                         {audio && !clips.some((clip) => clip.track === "A1") ? <span className="absolute left-2 top-3 text-[10px] text-stone-500 dark:text-stone-600">{t("editor.rough.audioTrack")}</span> : null}
                                     </div>
                                 );
                             })}
+                            {marquee ? <div className="pointer-events-none absolute z-20 border border-amber-500 bg-amber-500/10" style={{ left: marquee.left, top: marquee.top + 24, width: marquee.width, height: marquee.height }} /> : null}
                             <div className="pointer-events-none absolute top-0 bottom-0 w-px bg-amber-500" style={{ left: playhead * pxPerFrame }}>
                                 <span className="absolute -top-0.5 left-1/2 size-2 -translate-x-1/2 rotate-45 rounded-sm bg-amber-500" />
                             </div>
@@ -632,6 +940,13 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                     </div>
                 </div>
             </div>
+            <video ref={preloadVideoRef} className="hidden" preload="auto" muted playsInline />
+            <Modal open={gapOpen} title={t("editor.rough.insertGap")} okText={t("editor.rough.insertGap")} cancelText={t("editor.submit.cancel")} onOk={insertGap} onCancel={() => setGapOpen(false)} destroyOnHidden>
+                <div className="space-y-2 text-xs text-stone-500">
+                    <div>{t("editor.rough.insertGapHint")}</div>
+                    <InputNumber min={0.04} step={0.5} value={gapSeconds} onChange={(value) => setGapSeconds(Number(value) || 1)} addonAfter="s" />
+                </div>
+            </Modal>
         </div>
     );
 });
@@ -654,7 +969,7 @@ function ClipView({
     selected: boolean;
     editable: boolean;
     pxPerFrame: number;
-    onSelect: () => void;
+    onSelect: (additive?: boolean) => void;
     onPick: () => void;
     onLoad: () => void;
     onReplace?: () => void;
@@ -669,6 +984,7 @@ function ClipView({
         <div
             role="button"
             tabIndex={0}
+            data-timeline-clip="true"
             className={cn(
                 "absolute top-1 bottom-1 overflow-hidden rounded border text-[10px]",
                 placeholder ? "border-dashed border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-200" : missing ? "border-dashed border-stone-400 bg-stone-100 text-stone-500 dark:border-stone-600 dark:bg-stone-900 dark:text-stone-400" : audio ? "border-violet-300 bg-violet-50 text-violet-700 dark:border-violet-700 dark:bg-violet-950/60 dark:text-violet-200" : colorClass ?? "border-sky-300 bg-sky-50 text-sky-700 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-200",
@@ -677,7 +993,7 @@ function ClipView({
             style={{ left: clip.start * pxPerFrame, width: Math.max(2, clip.duration * pxPerFrame) }}
             onPointerDown={(event) => {
                 event.preventDefault();
-                onSelect();
+                onSelect(event.ctrlKey || event.metaKey || event.shiftKey);
                 if (!editable) {
                     event.stopPropagation();
                     onPick();
@@ -687,26 +1003,26 @@ function ClipView({
             }}
             onDoubleClick={(event) => {
                 event.stopPropagation();
-                onSelect();
+                onSelect(false);
                 onLoad();
             }}
             onContextMenu={(event) => {
                 event.preventDefault();
                 event.stopPropagation();
-                onSelect();
+                onSelect(false);
                 onLoad();
                 onReplace?.();
             }}
             onKeyDown={(event) => {
-                if (event.key === "Enter") onSelect();
+                if (event.key === "Enter") onSelect(false);
             }}
         >
             <span className="absolute left-1 top-0.5 z-10 max-w-[calc(100%-8px)] truncate text-stone-800 dark:text-stone-100">{placeholder ? t("editor.rough.clipNotUploaded", { shot: item?.shot ?? "" }) : missing ? `${t("editor.rough.clipMissing")} · ${clip.label || clip.itemId}` : item?.title || clip.label || clip.itemId}</span>
             {!audio && !placeholder && item?.url ? <Waveform url={item.url} /> : null}
             {editable ? (
                 <>
-                    <button type="button" className="absolute inset-y-0 left-0 z-20 w-1.5 cursor-ew-resize bg-amber-500/40" onPointerDown={(event) => { event.stopPropagation(); onSelect(); onDrag(event, clip, "trim-l"); }} />
-                    <button type="button" className="absolute inset-y-0 right-0 z-20 w-1.5 cursor-ew-resize bg-amber-500/40" onPointerDown={(event) => { event.stopPropagation(); onSelect(); onDrag(event, clip, "trim-r"); }} />
+                    <button type="button" className="absolute inset-y-0 left-0 z-20 w-1.5 cursor-ew-resize bg-amber-500/40" onPointerDown={(event) => { event.stopPropagation(); onSelect(false); onDrag(event, clip, "trim-l"); }} />
+                    <button type="button" className="absolute inset-y-0 right-0 z-20 w-1.5 cursor-ew-resize bg-amber-500/40" onPointerDown={(event) => { event.stopPropagation(); onSelect(false); onDrag(event, clip, "trim-r"); }} />
                 </>
             ) : null}
         </div>

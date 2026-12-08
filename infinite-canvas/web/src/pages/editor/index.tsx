@@ -12,6 +12,7 @@ import { fetchCgtwFacets, fetchCgtwFiles, fetchCgtwProjects, fetchCgtwSession, c
 import { canvasFileUrl } from "@/services/api/files";
 import { uploadMediaFile } from "@/services/file-storage";
 import { useAgentStore } from "@/stores/use-agent-store";
+import { useEditorSessionStore } from "@/stores/use-editor-session-store";
 import { useCgtwStore } from "@/stores/use-cgtw-store";
 
 import { RoughCut, type RoughCutHandle } from "./rough-cut";
@@ -23,10 +24,10 @@ import { ProjectFileDialog } from "./project-file-dialog";
 import { ShotVersions, VersionPickerDialog, type ShotVersion } from "./shot-versions";
 import { EditorSubmitDialog } from "./submit-dialog";
 import { EDITOR_FPS, fetchEpisodeTasks, formatBytes, formatTimecode, groupByShot, mapLimit, mergeReviewItems, withCgtwFilePaths } from "./utils";
-import type { EditorTimeline, MediaGroup, ReviewItem, ReviewNote, TimelineClip, TimelineProject, TimelineSpec, TimelineTrack } from "./types";
+import type { EditorProjectMeta, EditorTimeline, MediaGroup, ReviewItem, ReviewNote, TimelineClip, TimelineProject, TimelineSpec, TimelineTrack } from "./types";
 
 type EpisodeState = { tasks?: CgtwTask[]; loading: boolean; expanded: boolean };
-type ProjectMeta = { id: string; title: string; projectDb: string; projectCode: string; eps: string; version: number };
+type ProjectMeta = EditorProjectMeta;
 type EditorFilters = { eps: string; pipeline: string; status: string; q: string; mine: boolean };
 const DEFAULT_EDITOR_FILTERS: EditorFilters = { eps: "", pipeline: "", status: "", q: "", mine: false };
 const SIDEBAR_WIDTH_KEY = "infinite-canvas:editor:sidebar-width";
@@ -38,7 +39,9 @@ function batchStamp(date = new Date()) {
 }
 
 function rehydrateItem(item: ReviewItem): ReviewItem {
-    const url = item.storageKey
+    const url = item.proxyStorageKey
+        ? canvasFileUrl(item.proxyStorageKey)
+        : item.storageKey
         ? canvasFileUrl(item.storageKey)
         : item.db && item.taskId && item.name
           ? cgtwFileUrl(item.db, item.taskId, "review", item.name)
@@ -86,6 +89,10 @@ export default function EditorPage() {
     const [projectNameValue, setProjectNameValue] = useState("");
     const [fileDialogOpen, setFileDialogOpen] = useState(false);
     const [projectFileName, setProjectFileName] = useState("");
+    const [refreshPromptOpen, setRefreshPromptOpen] = useState(false);
+    const [sessionSyncTick, setSessionSyncTick] = useState(0);
+    const [sessionReady, setSessionReady] = useState(false);
+    const editorInbox = useEditorSessionStore((state) => state.inbox);
     const [submitOpen, setSubmitOpen] = useState(false);
     const [manualOpen, setManualOpen] = useState(false);
     const [replaceItemId, setReplaceItemId] = useState("");
@@ -97,8 +104,9 @@ export default function EditorPage() {
     const restoringRef = useRef(false);
     const restoredSpecRef = useRef<TimelineSpec | null>(null);
     const projectFileHandleRef = useRef<ProjectFileHandle | null>(null);
-    const saveLocalRef = useRef<() => Promise<void>>(async () => undefined);
+    const saveLocalRef = useRef<() => Promise<boolean>>(async () => false);
     const dirtyRef = useRef(false);
+    const sessionReadyRef = useRef(false);
     projectRef.current = project;
 
     const session = useQuery({ queryKey: [...CGTW_SESSION_KEY, agentUrl, agentToken], queryFn: fetchCgtwSession, retry: false, refetchOnWindowFocus: false });
@@ -738,11 +746,46 @@ export default function EditorPage() {
         setNoteText("");
     };
 
-    const approve = () => {
-        if (!current) return;
-        setApprovals((previous) => ({ ...previous, [current.id]: "approved" }));
-        message.success(t("editor.header.approved"));
-    };
+    useEffect(() => {
+        const session = useEditorSessionStore.getState();
+        if (!session.project && !session.items.length && !session.timelines.length) {
+            sessionReadyRef.current = true;
+            setSessionReady(true);
+            return;
+        }
+        hydratingRef.current = true;
+        restoringRef.current = true;
+        projectRef.current = session.project;
+        setProject(session.project);
+        if (session.project?.projectDb) setDb(session.project.projectDb);
+        setItems([...session.items]);
+        setMediaGroups([...session.mediaGroups]);
+        setExpandedGroups(new Set());
+        setTimelines([...session.timelines]);
+        setActiveTimelineId(session.activeTimelineId);
+        setNotes([...session.notes]);
+        setApprovals({ ...session.approvals });
+        setMode(session.mode);
+        setCurrentId(session.currentId);
+        setFilters({ ...session.filters });
+        setKeyword(session.keyword);
+        setLeftTab(session.leftTab);
+        setSaveState(session.saveState);
+        setProjectFileName(session.fileName);
+        projectFileHandleRef.current = session.projectFileHandle;
+        restoredSpecRef.current = session.timelineSpec ?? null;
+        setTimelineSpec(null);
+        sessionReadyRef.current = true;
+        setSessionReady(true);
+        window.setTimeout(() => {
+            playerRef.current?.setState(session.clips, session.playhead);
+            playerRef.current?.setHiddenTracks(session.hiddenTracks);
+            window.setTimeout(() => {
+                hydratingRef.current = false;
+                restoringRef.current = false;
+            }, 300);
+        }, 0);
+    }, []);
 
     const applyLoadedProject = (value: TimelineProject) => {
         hydratingRef.current = true;
@@ -784,6 +827,7 @@ export default function EditorPage() {
                 hydratingRef.current = false;
                 restoringRef.current = false;
                 setSaveState("saved");
+                setSessionSyncTick((value) => value + 1);
             }, 300);
         }, 0);
     };
@@ -826,19 +870,22 @@ export default function EditorPage() {
         const payload = buildProjectPayload();
         if (!payload) {
             message.info(t("editor.project.noProject"));
-            return;
+            return false;
         }
         const suggestedName = `${payload.title.replace(/[\\/:*?"<>|]/g, "_")}${PROJECT_FILE_EXTENSION}`;
         try {
             const result = await saveProjectFile(encodeProjectFile(payload), suggestedName, asNew ? null : projectFileHandleRef.current);
-            if (!result.saved) return;
+            if (!result.saved) return false;
             projectFileHandleRef.current = result.handle;
+            useEditorSessionStore.getState().setSession({ projectFileHandle: result.handle });
             setProjectFileName(result.handle?.name || suggestedName);
             setSaveState("saved");
             message.success(t("editor.project.savedToFile"));
+            return true;
         } catch {
             setSaveState("error");
             message.error(t("editor.project.saveFileFailed"));
+            return false;
         }
     };
     saveLocalRef.current = () => saveLocal();
@@ -853,6 +900,7 @@ export default function EditorPage() {
             if (!opened) return;
             const value = decodeProjectFile(opened.text);
             projectFileHandleRef.current = opened.handle;
+            useEditorSessionStore.getState().setSession({ projectFileHandle: opened.handle });
             setProjectFileName(opened.name);
             applyLoadedProject(value);
             message.success(t("editor.project.opened"));
@@ -871,6 +919,87 @@ export default function EditorPage() {
     };
 
     useEffect(() => {
+        if (!sessionReadyRef.current || hydratingRef.current) return;
+        useEditorSessionStore.getState().setSession({
+            project,
+            items,
+            mediaGroups,
+            timelines,
+            activeTimelineId,
+            notes,
+            approvals,
+            mode,
+            currentId,
+            filters,
+            keyword,
+            leftTab,
+            saveState,
+            timelineSpec: timelineSpec ?? restoredSpecRef.current,
+            fileName: projectFileName,
+        });
+    }, [project, items, mediaGroups, timelines, activeTimelineId, notes, approvals, mode, currentId, filters, keyword, leftTab, saveState, timelineSpec, projectFileName, sessionSyncTick]);
+
+    const syncTimelineSession = () => {
+        if (!sessionReadyRef.current || hydratingRef.current) return;
+        const player = playerRef.current;
+        if (!player) return;
+        useEditorSessionStore.getState().setSession({
+            clips: player.getClips(),
+            playhead: player.getPlayhead(),
+            hiddenTracks: player.getHiddenTracks(),
+        });
+    };
+
+    useEffect(() => {
+        const timer = window.setInterval(syncTimelineSession, 1000);
+        return () => window.clearInterval(timer);
+    }, []);
+
+    useEffect(() => {
+        if (!sessionReady || !editorInbox.length) return;
+        const incoming = editorInbox;
+        useEditorSessionStore.getState().setSession({ inbox: [] });
+        ensureLocalProject();
+        const groupId = nanoid();
+        let name = `画布提交_${batchStamp()}`;
+        if (mediaGroups.some((group) => group.name === name)) name = `${name}_${String(Date.now()).slice(-3)}`;
+        const incomingItems: ReviewItem[] = incoming.map((entry) => ({
+            id: `canvas|${entry.id}`,
+            kind: "file",
+            db,
+            eps: current?.eps || "",
+            shot: entry.title,
+            taskId: "",
+            pipeline: "Canvas",
+            name: entry.name,
+            version: null,
+            importKind: entry.kind,
+            groupId,
+            title: `${entry.title} · ${entry.name}`,
+            url: entry.url,
+            storageKey: entry.storageKey,
+            proxyStorageKey: entry.proxyStorageKey,
+            size: entry.bytes,
+            mtime: entry.submittedAt,
+        }));
+        const group: MediaGroup = {
+            id: groupId,
+            name,
+            source: "manual",
+            projectDb: db,
+            projectCode: projectCode || db,
+            eps: current?.eps || "",
+            createdAt: new Date().toISOString(),
+            itemIds: incomingItems.map((item) => item.id),
+        };
+        setMediaGroups((previous) => [group, ...previous]);
+        setItems((previous) => [...previous, ...incomingItems]);
+        setCurrentId(incomingItems[0].id);
+        setLeftTab("media");
+        message.success(t("editor.messages.canvasSubmitted", { n: incomingItems.length }));
+    }, [sessionReady, editorInbox]);
+
+    useEffect(() => {
         if (hydratingRef.current || restoringRef.current || !projectRef.current) return;
         dirtyRef.current = true;
         setSaveState("unsaved");
@@ -879,6 +1008,29 @@ export default function EditorPage() {
     useEffect(() => {
         dirtyRef.current = saveState === "unsaved";
     }, [saveState]);
+
+    useEffect(() => {
+        const handler = (event: KeyboardEvent) => {
+            if (event.key !== "F5" && !((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "r")) return;
+            if (saveState !== "unsaved") return;
+            event.preventDefault();
+            setRefreshPromptOpen(true);
+        };
+        window.addEventListener("keydown", handler);
+        return () => window.removeEventListener("keydown", handler);
+    }, [saveState]);
+
+    const refreshWithSave = async () => {
+        const saved = await saveLocal();
+        if (!saved) return;
+        dirtyRef.current = false;
+        window.location.reload();
+    };
+
+    const refreshWithoutSave = () => {
+        dirtyRef.current = false;
+        window.location.reload();
+    };
 
     useEffect(() => {
         const handler = (event: BeforeUnloadEvent) => {
@@ -1131,11 +1283,6 @@ export default function EditorPage() {
                 <button type="button" className="inline-flex h-8 items-center rounded-md border border-stone-200 px-3 text-xs text-stone-700 transition hover:bg-black/5 disabled:opacity-40 dark:border-stone-700 dark:text-stone-200 dark:hover:bg-white/10" disabled={!current} onClick={() => setSubmitOpen(true)}>
                     {t("editor.header.submit")}
                 </button>
-                <button type="button" className="inline-flex h-8 items-center rounded-md border border-orange-500 bg-orange-500 px-3 text-xs font-medium text-white transition hover:bg-orange-600 disabled:opacity-50" disabled={!current || currentApproval === "approved"} onClick={approve}>
-                    {currentApproval === "approved" ? t("editor.header.approved") : t("editor.header.approve")}
-                </button>
-                {project ? <span className="text-[11px] text-stone-500">{saveState === "unsaved" ? t("editor.project.unsaved") : saveState === "error" ? t("editor.project.saveFailed") : t("editor.project.saved")}</span> : null}
-                {project ? <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" icon={<Save className="size-4" />} title={t("editor.fileDialog.title")} onClick={() => setFileDialogOpen(true)} /> : null}
                 {session.data?.loggedIn ? (
                     <Button type="text" shape="circle" className="!h-8 !w-8 !min-w-8" icon={<RefreshCw className="size-4" />} title={t("editor.refresh")} loading={projects.isFetching || facets.isFetching} onClick={() => { void projects.refetch(); void facets.refetch(); }} />
                 ) : null}
@@ -1433,7 +1580,7 @@ export default function EditorPage() {
                         trackLabels={trackLabels}
                         onSelectItem={setCurrentId}
                         onActiveItemChange={setCurrentId}
-                        onClipsChange={() => setTimelineRevision((value) => value + 1)}
+                        onClipsChange={() => { setTimelineRevision((value) => value + 1); syncTimelineSession(); }}
                         onRequestReplace={setReplaceItemId}
                         onSelectClip={setSelectedClip}
                         onExportXml={() => void exportFcpXml()}
@@ -1585,6 +1732,18 @@ export default function EditorPage() {
                 destroyOnHidden
             >
                 <Input autoFocus value={renameValue} maxLength={80} placeholder={t("editor.local.namePlaceholder")} onChange={(event) => setRenameValue(event.target.value)} onPressEnter={confirmRenameTimeline} />
+            </Modal>
+            <Modal
+                open={refreshPromptOpen}
+                title={t("editor.project.refreshTitle")}
+                onCancel={() => setRefreshPromptOpen(false)}
+                footer={[
+                    <Button key="cancel" onClick={() => setRefreshPromptOpen(false)}>{t("editor.submit.cancel")}</Button>,
+                    <Button key="discard" danger onClick={refreshWithoutSave}>{t("editor.project.refreshWithoutSave")}</Button>,
+                    <Button key="save" type="primary" onClick={() => void refreshWithSave()}>{t("editor.project.saveAndRefresh")}</Button>,
+                ]}
+            >
+                <div className="text-xs leading-5 text-stone-500">{t("editor.project.refreshContent")}</div>
             </Modal>
             <ProjectFileDialog
                 open={fileDialogOpen}

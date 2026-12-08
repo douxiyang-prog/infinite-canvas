@@ -1,0 +1,80 @@
+import { create } from "zustand";
+
+import type { ProjectFileHandle } from "@/pages/editor/project-file";
+import type { EditorProjectMeta, EditorTimeline, MediaGroup, ReviewItem, ReviewNote, TimelineClip, TimelineSpec } from "@/pages/editor/types";
+
+type EditorFilters = { eps: string; pipeline: string; status: string; q: string; mine: boolean };
+type SaveState = "idle" | "saved" | "unsaved" | "error";
+
+export type EditorInboxMedia = {
+    id: string;
+    title: string;
+    name: string;
+    kind: "image" | "video" | "audio";
+    url?: string;
+    storageKey?: string;
+    proxyStorageKey?: string;
+    mimeType?: string;
+    bytes?: number;
+    submittedAt: string;
+    sourceNodeId: string;
+};
+
+type EditorSession = {
+    project: EditorProjectMeta | null;
+    items: ReviewItem[];
+    mediaGroups: MediaGroup[];
+    timelines: EditorTimeline[];
+    activeTimelineId: string;
+    notes: ReviewNote[];
+    approvals: Record<string, "pending" | "approved">;
+    mode: "review" | "rough";
+    currentId: string;
+    filters: EditorFilters;
+    keyword: string;
+    leftTab: "media" | "cgtw" | "local";
+    clips: TimelineClip[];
+    playhead: number;
+    hiddenTracks: string[];
+    fileName: string;
+    saveState: SaveState;
+    timelineSpec: TimelineSpec | null;
+    projectFileHandle: ProjectFileHandle | null;
+    inbox: EditorInboxMedia[];
+};
+
+type EditorSessionStore = EditorSession & {
+    setSession: (session: Partial<EditorSession>) => void;
+    addInboxItems: (items: EditorInboxMedia[]) => void;
+    resetSession: () => void;
+};
+
+const emptySession: EditorSession = {
+    project: null,
+    items: [],
+    mediaGroups: [],
+    timelines: [],
+    activeTimelineId: "",
+    notes: [],
+    approvals: {},
+    mode: "review",
+    currentId: "",
+    filters: { eps: "", pipeline: "", status: "", q: "", mine: false },
+    keyword: "",
+    leftTab: "cgtw",
+    clips: [],
+    playhead: 0,
+    hiddenTracks: [],
+    fileName: "",
+    saveState: "idle",
+    timelineSpec: null,
+    projectFileHandle: null,
+    inbox: [],
+};
+
+export const useEditorSessionStore = create<EditorSessionStore>((set) => ({
+    ...emptySession,
+    setSession: (session) => set(session),
+    addInboxItems: (items) => set((state) => ({ inbox: [...state.inbox, ...items] })),
+    resetSession: () => set(emptySession),
+}));

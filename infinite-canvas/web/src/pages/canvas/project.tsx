@@ -13,6 +13,8 @@ import { defaultConfig, useConfigStore } from "@/stores/use-config-store";
 import { useCanvasEffectiveConfig, useCanvasImagePreferenceStore } from "@/stores/canvas/use-canvas-image-preference-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { ensureImagePreview, imageToDataUrl, uploadImage } from "@/services/image-storage";
+import { canvasFileUrl } from "@/services/api/files";
+import { convertVideoToMov, mediaCacheUrl } from "@/services/api/media-cache";
 import { uploadMediaFile, type UploadedFile } from "@/services/file-storage";
 import { nanoid } from "nanoid";
 import { dataUrlToFile, getDataUrlByteSize, readImageMeta } from "@/lib/image-utils";
@@ -50,6 +52,7 @@ import { CanvasSidePanel } from "@/components/canvas/canvas-side-panel";
 import { CanvasZoomControls } from "@/components/canvas/canvas-zoom-controls";
 import { useAgentStore } from "@/stores/use-agent-store";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
+import { useEditorSessionStore, type EditorInboxMedia } from "@/stores/use-editor-session-store";
 import { useAgentBridge } from "@/pages/canvas/hooks/use-agent-bridge";
 import { usePluginHost } from "@/pages/canvas/hooks/use-plugin-host";
 import { buildNodeMentionReferences, getGroupResourceNodes, isCanvasReferenceNode, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
@@ -855,6 +858,103 @@ function InfiniteCanvasPage() {
     const superResolveNode = superResolveNodeId ? nodeById.get(superResolveNodeId) || null : null;
     const angleNode = angleNodeId ? nodeById.get(angleNodeId) || null : null;
     const relightNode = relightNodeId ? nodeById.get(relightNodeId) || null : null;
+    const submitNodeToEditor = async (node: CanvasNodeData) => {
+        const metadata = node.metadata;
+        const baseTitle = node.title?.trim() || node.id;
+        const submittedAt = new Date().toISOString();
+        const entries: EditorInboxMedia[] = [];
+        const extension = (mimeType: string | undefined, kind: "image" | "video") => {
+            const ext = mimeType?.split("/")[1]?.replace("jpeg", "jpg");
+            return ext || (kind === "video" ? "mp4" : "png");
+        };
+        if (node.type === CanvasNodeType.Image) {
+            const images = (metadata?.images ?? []).filter((image) => image.status === "success" && Boolean(image.content || image.storageKey));
+            if (!images.length && (metadata?.content || metadata?.storageKey)) {
+                images.push({
+                    id: "primary",
+                    status: "success",
+                    content: metadata.content || "",
+                    storageKey: metadata.storageKey,
+                    naturalWidth: metadata.naturalWidth || 0,
+                    naturalHeight: metadata.naturalHeight || 0,
+                    bytes: metadata.bytes || 0,
+                    mimeType: metadata.mimeType || "image/png",
+                });
+            }
+            images.forEach((image, index) => {
+                const suffix = images.length > 1 ? `_${index + 1}` : "";
+                entries.push({
+                    id: `canvas|${node.id}|${image.id}|${submittedAt}`,
+                    title: `${baseTitle}${suffix}`,
+                    name: `${baseTitle}${suffix}.${extension(image.mimeType, "image")}`,
+                    kind: "image",
+                    url: image.content || undefined,
+                    storageKey: image.storageKey,
+                    mimeType: image.mimeType,
+                    bytes: image.bytes,
+                    submittedAt,
+                    sourceNodeId: node.id,
+                });
+            });
+        } else if (node.type === CanvasNodeType.Video && (metadata?.content || metadata?.storageKey)) {
+            const source = metadata.storageKey ? canvasFileUrl(metadata.storageKey) : metadata.content;
+            if (!source) return;
+            const loadingKey = `canvas-to-editor-${node.id}`;
+            message.loading({ content: t("canvas.convertingToMov"), key: loadingKey, duration: 0 });
+            try {
+                const sourceResponse = await fetch(source);
+                if (!sourceResponse.ok) throw new Error(t("canvas.convertToMovFailed"));
+                const converted = await convertVideoToMov(await sourceResponse.blob(), `${baseTitle}.mp4`);
+                const proxyUrl = mediaCacheUrl(converted.proxyKey);
+                const movUrl = mediaCacheUrl(converted.key);
+                let storageKey: string | undefined;
+                let proxyStorageKey: string | undefined;
+                let bytes = converted.bytes;
+                let backupFailed = false;
+                const safeName = baseTitle.replace(/[\/:*?"<>|]/g, "_");
+                try {
+                    const response = await fetch(movUrl);
+                    if (!response.ok) throw new Error(t("canvas.convertBackupFailed"));
+                    const uploaded = await uploadMediaFile(new File([await response.blob()], `${safeName}.mov`, { type: "video/quicktime" }), "video");
+                    storageKey = uploaded.storageKey;
+                    bytes = uploaded.bytes || bytes;
+                } catch {
+                    backupFailed = true;
+                }
+                try {
+                    const response = await fetch(proxyUrl);
+                    if (!response.ok) throw new Error(t("canvas.convertBackupFailed"));
+                    const uploaded = await uploadMediaFile(new File([await response.blob()], `${safeName}.mp4`, { type: "video/mp4" }), "video");
+                    proxyStorageKey = uploaded.storageKey;
+                } catch {
+                    backupFailed = true;
+                }
+                if (backupFailed) message.warning(t("canvas.convertBackupFailed"));
+                entries.push({
+                    id: `canvas|${node.id}|video|${submittedAt}`,
+                    title: baseTitle,
+                    name: `${baseTitle}.mov`,
+                    kind: "video",
+                    url: proxyUrl,
+                    storageKey,
+                    proxyStorageKey,
+                    mimeType: "video/mp4",
+                    bytes,
+                    submittedAt,
+                    sourceNodeId: node.id,
+                });
+            } catch (error) {
+                message.error({ content: error instanceof Error ? error.message : t("canvas.convertToMovFailed"), key: loadingKey });
+                return;
+            } finally {
+                message.destroy(loadingKey);
+            }
+        }
+        if (!entries.length) return;
+        useEditorSessionStore.getState().addInboxItems(entries);
+        message.success(t("canvas.submittedToEditor", { n: entries.length }));
+    };
+
     const contextMenuNode = contextMenu?.type === "node" ? nodeById.get(contextMenu.nodeId) || null : null;
     const previewNode = previewNodeId ? nodeById.get(previewNodeId) || null : null;
     const previewContent = previewImageId ? previewNode?.metadata?.images?.find((image) => image.id === previewImageId)?.content : previewNode?.metadata?.content;
@@ -3989,6 +4089,7 @@ function InfiniteCanvasPage() {
                         canUngroup={contextMenu.type === "node" && canUngroupSelection}
                         canExport={contextMenu.type === "node" && selectedNodeIds.size > 0}
                         canPushToAgent={contextMenuNode?.type === CanvasNodeType.Image && Boolean(contextMenuNode.metadata?.content || contextMenuNode.metadata?.storageKey)}
+                        canSubmitToEditor={contextMenuNode?.type === CanvasNodeType.Image ? Boolean(contextMenuNode.metadata?.content || contextMenuNode.metadata?.storageKey || contextMenuNode.metadata?.images?.some((image) => image.content || image.storageKey)) : contextMenuNode?.type === CanvasNodeType.Video ? Boolean(contextMenuNode.metadata?.content || contextMenuNode.metadata?.storageKey) : false}
                         onClose={() => setContextMenu(null)}
                         onCaptureVideoFrame={(position) => {
                             if (contextMenu.type !== "node") return;
@@ -4011,6 +4112,10 @@ function InfiniteCanvasPage() {
                         }
                         onPushToAgent={() => {
                             if (contextMenu.type === "node") void pushImageNodeToAgent(contextMenu.nodeId);
+                        }}
+                        onSubmitToEditor={() => {
+                            if (contextMenuNode) void submitNodeToEditor(contextMenuNode);
+                            setContextMenu(null);
                         }}
                         onDelete={() => {
                             if (contextMenu.type === "node") {
