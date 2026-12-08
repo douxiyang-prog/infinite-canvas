@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { useQuery } from "@tanstack/react-query";
 import { App, Button, Empty, Input, Modal, Progress, Segmented, Select, Spin } from "antd";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, ChevronRight, Copy, FolderOpen, MonitorPlay, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Pencil, Plus, RefreshCw, Save, Trash2, Upload } from "lucide-react";
+import { ChevronDown, ChevronRight, Copy, Download, FolderOpen, MonitorPlay, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Pencil, Plus, RefreshCw, Save, Trash2, Upload } from "lucide-react";
 import { nanoid } from "nanoid";
 
 import { CgtwConnect, CGTW_SESSION_KEY } from "@/components/cgtw/cgtw-connect";
@@ -10,6 +10,7 @@ import { CgtwStatusTag } from "@/components/cgtw/cgtw-status-tag";
 import { cn } from "@/lib/utils";
 import { fetchCgtwFacets, fetchCgtwFiles, fetchCgtwProjects, fetchCgtwSession, cgtwFileUrl, type CgtwFileEntry, type CgtwTask } from "@/services/api/cgtw";
 import { canvasFileUrl } from "@/services/api/files";
+import { selectAgentProjectDirectory, writeAgentProjectFile } from "@/services/api/media-cache";
 import { uploadMediaFile } from "@/services/file-storage";
 import { useAgentStore } from "@/stores/use-agent-store";
 import { useEditorSessionStore } from "@/stores/use-editor-session-store";
@@ -18,7 +19,8 @@ import { useCgtwStore } from "@/stores/use-cgtw-store";
 import { RoughCut, type RoughCutHandle } from "./rough-cut";
 import { buildFcpXml, parseFcpXml } from "./fcp-xml";
 import { openXmlFile, saveXmlFile } from "./fcp-io";
-import { decodeProjectFile, encodeProjectFile, openProjectFile, PROJECT_FILE_EXTENSION, saveProjectFile, type ProjectFileHandle } from "./project-file";
+import { chooseProjectDirectory, decodeProjectFile, encodeProjectFile, openProjectFile, PROJECT_FILE_EXTENSION, saveProjectFile, saveProjectToDirectory, type ProjectDirectoryHandle, type ProjectFileHandle } from "./project-file";
+import { ExportVideoDialog } from "./export-video-dialog";
 import { ManualImportDialog } from "./manual-import-dialog";
 import { ProjectFileDialog } from "./project-file-dialog";
 import { ShotVersions, VersionPickerDialog, type ShotVersion } from "./shot-versions";
@@ -88,7 +90,10 @@ export default function EditorPage() {
     const [renameProjectOpen, setRenameProjectOpen] = useState(false);
     const [projectNameValue, setProjectNameValue] = useState("");
     const [fileDialogOpen, setFileDialogOpen] = useState(false);
+    const [exportOpen, setExportOpen] = useState(false);
     const [projectFileName, setProjectFileName] = useState("");
+    const [projectDirectoryName, setProjectDirectoryName] = useState("");
+    const [projectDirectoryPath, setProjectDirectoryPath] = useState("");
     const [refreshPromptOpen, setRefreshPromptOpen] = useState(false);
     const [sessionSyncTick, setSessionSyncTick] = useState(0);
     const [sessionReady, setSessionReady] = useState(false);
@@ -104,6 +109,7 @@ export default function EditorPage() {
     const restoringRef = useRef(false);
     const restoredSpecRef = useRef<TimelineSpec | null>(null);
     const projectFileHandleRef = useRef<ProjectFileHandle | null>(null);
+    const projectDirectoryRef = useRef<ProjectDirectoryHandle | null>(null);
     const saveLocalRef = useRef<() => Promise<boolean>>(async () => false);
     const dirtyRef = useRef(false);
     const sessionReadyRef = useRef(false);
@@ -773,6 +779,9 @@ export default function EditorPage() {
         setSaveState(session.saveState);
         setProjectFileName(session.fileName);
         projectFileHandleRef.current = session.projectFileHandle;
+        projectDirectoryRef.current = session.projectDirectoryHandle;
+        setProjectDirectoryPath(session.projectDirectoryPath || "");
+        setProjectDirectoryName(session.projectDirectoryPath || session.projectDirectoryHandle?.name || "");
         restoredSpecRef.current = session.timelineSpec ?? null;
         setTimelineSpec(null);
         sessionReadyRef.current = true;
@@ -820,6 +829,7 @@ export default function EditorPage() {
         setLeftTab("local");
         window.setTimeout(() => {
             playerRef.current?.setState(activeTimeline?.clips ?? [], activeTimeline?.playhead ?? 0);
+            playerRef.current?.setInOut(activeTimeline?.inPoint ?? null, activeTimeline?.outPoint ?? null);
             if (value.tracks?.length) {
                 playerRef.current?.setHiddenTracks(value.tracks.filter((track) => !track.visible).map((track) => track.id));
             }
@@ -842,7 +852,10 @@ export default function EditorPage() {
             const group = mediaGroups.find((entry) => entry.track === id);
             return { id, kind: id === "A1" ? "audio" : "video", visible: !hidden.has(id), name: group?.name, groupId: group?.id };
         });
-        const savedTimelines = timelines.map((timeline) => (timeline.id === activeTimelineId ? { ...timeline, clips, playhead } : timeline));
+        const inOut = playerRef.current?.getInOut() ?? { in: null, out: null };
+        const savedTimelines = timelines.map((timeline) =>
+            timeline.id === activeTimelineId ? { ...timeline, clips, playhead, inPoint: inOut.in, outPoint: inOut.out } : timeline,
+        );
         const currentTimelineId = savedTimelines.some((timeline) => timeline.id === activeTimelineId) ? activeTimelineId : savedTimelines[0]?.id ?? "";
         return {
             id: meta.id,
@@ -874,11 +887,32 @@ export default function EditorPage() {
         }
         const suggestedName = `${payload.title.replace(/[\\/:*?"<>|]/g, "_")}${PROJECT_FILE_EXTENSION}`;
         try {
-            const result = await saveProjectFile(encodeProjectFile(payload), suggestedName, asNew ? null : projectFileHandleRef.current);
-            if (!result.saved) return false;
-            projectFileHandleRef.current = result.handle;
-            useEditorSessionStore.getState().setSession({ projectFileHandle: result.handle });
-            setProjectFileName(result.handle?.name || suggestedName);
+            const content = encodeProjectFile(payload);
+            const directory = projectDirectoryRef.current;
+            let savedHandle: ProjectFileHandle | null = null;
+            let savedName = suggestedName;
+            if (projectDirectoryPath) {
+                const fileName = asNew
+                    ? `${payload.title.replace(/[\\/:*?"<>|]/g, "_")}_副本_${batchStamp()}_${String(Date.now()).slice(-4)}.icproj`
+                    : projectFileName?.toLowerCase().endsWith(".icproj")
+                      ? projectFileName
+                      : suggestedName;
+                const written = await writeAgentProjectFile(projectDirectoryPath, fileName, content);
+                savedHandle = null;
+                savedName = written.name;
+            } else if (directory && (asNew || !projectFileHandleRef.current)) {
+                const fileName = asNew ? `${payload.title.replace(/[\\/:*?"<>|]/g, "_")}_副本_${batchStamp()}_${String(Date.now()).slice(-4)}.icproj` : suggestedName;
+                savedHandle = await saveProjectToDirectory(content, directory, fileName);
+                savedName = savedHandle.name || fileName;
+            } else {
+                const result = await saveProjectFile(content, suggestedName, asNew ? null : projectFileHandleRef.current);
+                if (!result.saved) return false;
+                savedHandle = result.handle;
+                savedName = result.handle?.name || suggestedName;
+            }
+            projectFileHandleRef.current = savedHandle;
+            useEditorSessionStore.getState().setSession({ projectFileHandle: savedHandle });
+            setProjectFileName(savedName);
             setSaveState("saved");
             message.success(t("editor.project.savedToFile"));
             return true;
@@ -889,6 +923,33 @@ export default function EditorPage() {
         }
     };
     saveLocalRef.current = () => saveLocal();
+
+    const chooseDirectory = async () => {
+        try {
+            let directory: ProjectDirectoryHandle | null = null;
+            try {
+                directory = await chooseProjectDirectory();
+            } catch (error) {
+                if (!(error instanceof Error) || error.message !== "directory-picker-unavailable") throw error;
+                const selectedPath = await selectAgentProjectDirectory();
+                if (!selectedPath) return;
+                projectDirectoryRef.current = null;
+                setProjectDirectoryPath(selectedPath);
+                setProjectDirectoryName(selectedPath);
+                useEditorSessionStore.getState().setSession({ projectDirectoryHandle: null, projectDirectoryPath: selectedPath });
+                message.success(t("editor.fileDialog.directorySelected", { name: selectedPath }));
+                return;
+            }
+            if (!directory) return;
+            projectDirectoryRef.current = directory;
+            setProjectDirectoryPath("");
+            setProjectDirectoryName(directory.name);
+            useEditorSessionStore.getState().setSession({ projectDirectoryHandle: directory, projectDirectoryPath: "" });
+            message.success(t("editor.fileDialog.directorySelected", { name: directory.name }));
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : t("editor.fileDialog.directoryFailed"));
+        }
+    };
 
     const openLocalProject = async () => {
         if (saveState === "unsaved") {
@@ -1280,6 +1341,9 @@ export default function EditorPage() {
                         {t("editor.modes.rough")}
                     </button>
                 </div>
+                <button type="button" className="inline-flex h-8 items-center gap-1 rounded-md border border-stone-200 px-3 text-xs text-stone-700 transition hover:bg-black/5 disabled:opacity-40 dark:border-stone-700 dark:text-stone-200 dark:hover:bg-white/10" disabled={!project} onClick={() => setExportOpen(true)}>
+                    <Download className="size-3.5" /> {t("editor.exportVideo.button")}
+                </button>
                 <button type="button" className="inline-flex h-8 items-center rounded-md border border-stone-200 px-3 text-xs text-stone-700 transition hover:bg-black/5 disabled:opacity-40 dark:border-stone-700 dark:text-stone-200 dark:hover:bg-white/10" disabled={!current} onClick={() => setSubmitOpen(true)}>
                     {t("editor.header.submit")}
                 </button>
@@ -1745,11 +1809,23 @@ export default function EditorPage() {
             >
                 <div className="text-xs leading-5 text-stone-500">{t("editor.project.refreshContent")}</div>
             </Modal>
+            <ExportVideoDialog
+                open={exportOpen}
+                onClose={() => setExportOpen(false)}
+                clips={playerRef.current?.getClips() ?? []}
+                items={items}
+                hiddenTracks={playerRef.current?.getHiddenTracks() ?? []}
+                title={timelines.find((timeline) => timeline.id === activeTimelineId)?.name || project?.title || t("editor.project.untitled")}
+                inPoint={playerRef.current?.getInOut().in ?? null}
+                outPoint={playerRef.current?.getInOut().out ?? null}
+            />
             <ProjectFileDialog
                 open={fileDialogOpen}
                 onClose={() => setFileDialogOpen(false)}
                 title={project?.title || t("editor.project.untitled")}
                 fileName={projectFileName}
+                directoryName={projectDirectoryName}
+                onChooseDirectory={() => void chooseDirectory()}
                 dirty={saveState === "unsaved"}
                 onSave={() => void saveLocal()}
                 onSaveAs={() => void saveLocal(true)}

@@ -22,6 +22,8 @@ export type RoughCutHandle = {
     setState: (clips: TimelineClip[], playhead: number) => void;
     getHiddenTracks: () => string[];
     setHiddenTracks: (tracks: string[]) => void;
+    getInOut: () => { in: number | null; out: number | null };
+    setInOut: (inFrame: number | null, outFrame: number | null) => void;
 };
 
 type RoughCutProps = {
@@ -49,6 +51,8 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
     const [marquee, setMarquee] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
     const [gapOpen, setGapOpen] = useState(false);
     const [gapSeconds, setGapSeconds] = useState(1);
+    const [inFrame, setInFrame] = useState<number | null>(null);
+    const [outFrame, setOutFrame] = useState<number | null>(null);
     const [historyVersion, setHistoryVersion] = useState(0);
     const [playhead, setPlayhead] = useState(0);
     const [playing, setPlaying] = useState(false);
@@ -441,7 +445,12 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         },
         getHiddenTracks: () => [...hiddenTracksRef.current],
         setHiddenTracks: (tracks: string[]) => setHiddenTracks(new Set(tracks)),
-    }), []);
+        getInOut: () => ({ in: inFrame, out: outFrame }),
+        setInOut: (nextIn: number | null, nextOut: number | null) => {
+            setInFrame(nextIn);
+            setOutFrame(nextOut);
+        },
+    }), [inFrame, outFrame]);
 
     const step = (delta: number) => {
         seek(playheadRef.current + delta);
@@ -506,6 +515,26 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         if (!selectedClipIds.size) return;
         commitClips((previous) => previous.filter((clip) => !selectedClipIds.has(clip.id)));
         clearSelection();
+    };
+
+    const markIn = () => {
+        const frame = Math.round(playheadRef.current);
+        setInFrame(frame);
+        setOutFrame((previous) => (previous !== null && previous <= frame ? null : previous));
+    };
+
+    const markOut = () => {
+        const frame = Math.round(playheadRef.current);
+        if (inFrame !== null && frame <= inFrame) {
+            message.warning(t("editor.rough.outAfterIn"));
+            return;
+        }
+        setOutFrame(frame);
+    };
+
+    const clearInOut = () => {
+        setInFrame(null);
+        setOutFrame(null);
     };
 
     const selectAll = () => {
@@ -700,7 +729,13 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                 }
                 return;
             }
-            if (event.code === "Space") {
+            if (event.key === "i" || event.key === "I") {
+                event.preventDefault();
+                markIn();
+            } else if (event.key === "o" || event.key === "O") {
+                event.preventDefault();
+                markOut();
+            } else if (event.code === "Space") {
                 event.preventDefault();
                 toggle();
             } else if (editable && (event.key === "s" || event.key === "S")) {
@@ -725,7 +760,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         };
         window.addEventListener("keydown", onKey);
         return () => window.removeEventListener("keydown", onKey);
-    }, [active, playing, selectedClipIds, selectedClip, clips, mode, activeClip, items, itemById, editable, onSelectItem, historyVersion]);
+    }, [active, playing, selectedClipIds, selectedClip, clips, mode, activeClip, items, itemById, editable, onSelectItem, historyVersion, inFrame, outFrame]);
 
     const secondWidth = pxPerFrame * EDITOR_FPS;
     const labelEvery = secondWidth >= 100 ? 1 : secondWidth >= 50 ? 2 : 5;
@@ -819,6 +854,15 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                 <div className="flex h-9 shrink-0 items-center gap-1 border-b border-stone-200 px-2 text-[11px] text-stone-500 dark:border-stone-800 dark:text-stone-400">
                     {editable ? (
                         <>
+                            <button type="button" className="rounded px-1.5 py-1 text-[10px] text-emerald-600 hover:bg-black/5 dark:text-emerald-400 dark:hover:bg-white/10" title={t("editor.rough.markIn")} onClick={markIn}>
+                                {t("editor.rough.inPointShort")}
+                            </button>
+                            <button type="button" className="rounded px-1.5 py-1 text-[10px] text-rose-500 hover:bg-black/5 dark:text-rose-400 dark:hover:bg-white/10" title={t("editor.rough.markOut")} onClick={markOut}>
+                                {t("editor.rough.outPointShort")}
+                            </button>
+                            <button type="button" className="grid size-6 place-items-center rounded text-stone-400 hover:bg-black/5 disabled:opacity-30 dark:hover:bg-white/10" title={t("editor.rough.clearInOut")} disabled={inFrame === null && outFrame === null} onClick={clearInOut}>
+                                ×
+                            </button>
                             <button type="button" className="grid size-6 place-items-center rounded hover:bg-black/5 disabled:opacity-30 dark:hover:bg-white/10" title={t("editor.rough.undo")} disabled={!pastRef.current.length} onClick={undo}>
                                 <Undo2 className="size-3.5" />
                             </button>
@@ -918,6 +962,8 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                                         {formatTimecode(second).slice(0, 8)}
                                     </span>
                                 ))}
+                                {inFrame !== null ? <span className="pointer-events-none absolute inset-y-0 z-10 border-l-2 border-emerald-500" style={{ left: inFrame * pxPerFrame }} title={t("editor.rough.markIn")} /> : null}
+                                {outFrame !== null ? <span className="pointer-events-none absolute inset-y-0 z-10 border-l-2 border-rose-500" style={{ left: outFrame * pxPerFrame }} title={t("editor.rough.markOut")} /> : null}
                             </div>
                             {trackRows.map((track) => {
                                 const hidden = hiddenTracks.has(track);
@@ -932,6 +978,8 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                                     </div>
                                 );
                             })}
+                            {inFrame !== null ? <div className="pointer-events-none absolute bottom-0 top-6 bg-black/20 dark:bg-black/45" style={{ left: 0, width: Math.max(0, inFrame * pxPerFrame) }} /> : null}
+                            {outFrame !== null ? <div className="pointer-events-none absolute bottom-0 top-6 bg-black/20 dark:bg-black/45" style={{ left: outFrame * pxPerFrame, right: 0 }} /> : null}
                             {marquee ? <div className="pointer-events-none absolute z-20 border border-amber-500 bg-amber-500/10" style={{ left: marquee.left, top: marquee.top + 24, width: marquee.width, height: marquee.height }} /> : null}
                             <div className="pointer-events-none absolute top-0 bottom-0 w-px bg-amber-500" style={{ left: playhead * pxPerFrame }}>
                                 <span className="absolute -top-0.5 left-1/2 size-2 -translate-x-1/2 rotate-45 rounded-sm bg-amber-500" />

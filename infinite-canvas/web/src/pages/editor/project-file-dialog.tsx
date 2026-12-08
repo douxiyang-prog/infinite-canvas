@@ -8,7 +8,9 @@ export function ProjectFileDialog({
     onClose,
     title,
     fileName,
+    directoryName,
     dirty,
+    onChooseDirectory,
     onSave,
     onSaveAs,
     onOpen,
@@ -19,7 +21,9 @@ export function ProjectFileDialog({
     onClose: () => void;
     title: string;
     fileName: string;
+    directoryName: string;
     dirty: boolean;
+    onChooseDirectory: () => void;
     onSave: () => void;
     onSaveAs: () => void;
     onOpen: () => void;
@@ -46,6 +50,13 @@ export function ProjectFileDialog({
                     <div className="mt-1 text-stone-500">{fileName ? t("editor.fileDialog.currentFile", { name: fileName }) : t("editor.fileDialog.noFile")}</div>
                     <div className={dirty ? "mt-1 text-amber-600 dark:text-amber-400" : "mt-1 text-stone-500"}>{dirty ? t("editor.project.unsaved") : t("editor.project.saved")}</div>
                 </div>
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-stone-200 p-2 text-xs dark:border-stone-800">
+                    <div className="min-w-0">
+                        <div className="text-stone-500">{t("editor.fileDialog.saveDirectory")}</div>
+                        <div className="mt-0.5 truncate text-stone-700 dark:text-stone-200">{directoryName || t("editor.fileDialog.noDirectory")}</div>
+                    </div>
+                    <Button size="small" onClick={onChooseDirectory}>{t("editor.fileDialog.chooseDirectory")}</Button>
+                </div>
                 <Segmented
                     block
                     value={format}
@@ -67,6 +78,7 @@ export function ProjectFileDialog({
                             {t("editor.project.open")}
                         </Button>
                         <div className="text-[11px] leading-5 text-stone-400">{t("editor.fileDialog.projectHint")}</div>
+                        <div className="text-[11px] leading-5 text-stone-400">{t("editor.fileDialog.directoryHint")}</div>
                     </div>
                 ) : (
                     <div className="space-y-2">

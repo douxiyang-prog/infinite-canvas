@@ -82,6 +82,8 @@ export type EditorTimeline = {
     name: string;
     clips: TimelineClip[];
     playhead: number;
+    inPoint?: number | null;
+    outPoint?: number | null;
 };
 
 export type TimelineProject = {

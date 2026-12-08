@@ -1,8 +1,8 @@
 {
   "name": "@basketikun/canvas-agent-manager",
-  "version": "0.3.2",
+  "version": "0.3.5",
   "private": true,
-  "description": "Desktop manager for Infinite Canvas Agent",
+  "description": "酷鲸 AI 本机 Agent 管理器",
   "main": "dist/main.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -20,7 +20,7 @@
   },
   "build": {
     "appId": "com.basketikun.canvas-agent-manager",
-    "productName": "Canvas Agent Manager",
+    "productName": "酷鲸 AI",
     "artifactName": "canvas-agent-manager-${version}-${env.CANVAS_AGENT_EDITION}-setup.${ext}",
     "asar": true,
     "directories": {

@@ -29,3 +29,73 @@ export function mediaCacheUrl(key: string) {
     const { base, token } = agentConnection();
     return `${base}/cache/file?${params({ key, token })}`;
 }
+
+export type TimelineExportClip = {
+    source?: string;
+    url?: string;
+    type?: "video" | "image";
+    timelineStart: number;
+    duration: number;
+    sourceIn: number;
+};
+
+export async function exportTimelineVideo(input: {
+    clips: TimelineExportClip[];
+    width: number;
+    height: number;
+    fps: number;
+    duration: number;
+    format: "mp4" | "mov";
+    name: string;
+}) {
+    const { base, token } = agentConnection();
+    let response: Response;
+    try {
+        response = await fetch(`${base}/export`, {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-canvas-agent-token": token },
+            body: JSON.stringify(input),
+        });
+    } catch {
+        throw new Error("无法连接本机 Canvas Agent，请确认 Canvas Agent Manager 正在运行");
+    }
+    const data = (await response.json().catch(() => null)) as { ok?: boolean; key?: string; bytes?: number; name?: string; error?: string } | null;
+    if (response.status === 404) throw new Error("当前 Canvas Agent 不支持视频导出，请升级 Canvas Agent Manager");
+    if (!response.ok || !data?.ok || !data.key) throw new Error(data?.error || "视频导出失败");
+    return { key: data.key, bytes: data.bytes || 0, name: data.name || input.name };
+}
+
+export async function selectAgentProjectDirectory() {
+    const { base, token } = agentConnection();
+    let response: Response;
+    try {
+        response = await fetch(`${base}/project/select-directory`, { method: "POST", headers: { "x-canvas-agent-token": token } });
+    } catch {
+        throw new Error("无法连接本机 Canvas Agent，请确认 Canvas Agent Manager 正在运行");
+    }
+    const data = (await response.json().catch(() => null)) as { ok?: boolean; path?: string; cancelled?: boolean; error?: string } | null;
+    if (response.status === 404) throw new Error("当前 Canvas Agent 不支持目录选择，请升级 Canvas Agent Manager");
+    if (!response.ok || !data?.ok) {
+        if (data?.cancelled) return null;
+        throw new Error(data?.error || "选择目录失败");
+    }
+    return data.path || null;
+}
+
+export async function writeAgentProjectFile(directory: string, name: string, content: string) {
+    const { base, token } = agentConnection();
+    let response: Response;
+    try {
+        response = await fetch(`${base}/project/write`, {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-canvas-agent-token": token },
+            body: JSON.stringify({ directory, name, content }),
+        });
+    } catch {
+        throw new Error("无法连接本机 Canvas Agent，请确认 Canvas Agent Manager 正在运行");
+    }
+    const data = (await response.json().catch(() => null)) as { ok?: boolean; path?: string; name?: string; error?: string } | null;
+    if (response.status === 404) throw new Error("当前 Canvas Agent 不支持工程写入，请升级 Canvas Agent Manager");
+    if (!response.ok || !data?.ok) throw new Error(data?.error || "写入工程文件失败");
+    return { path: data.path || "", name: data.name || name };
+}

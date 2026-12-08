@@ -6,9 +6,11 @@ export const PROJECT_FILE_EXTENSION = ".icproj";
 
 type Writable = { write: (data: Blob | string) => Promise<void>; close: () => Promise<void> };
 export type ProjectFileHandle = { name?: string; createWritable: () => Promise<Writable>; getFile?: () => Promise<File> };
+export type ProjectDirectoryHandle = { name: string; getFileHandle: (name: string, options?: { create?: boolean }) => Promise<ProjectFileHandle> };
 type PickerWindow = Window & {
     showSaveFilePicker?: (options: { suggestedName?: string; types?: Array<{ description: string; accept: Record<string, string[]> }> }) => Promise<ProjectFileHandle>;
     showOpenFilePicker?: (options: { types?: Array<{ description: string; accept: Record<string, string[]> }>; multiple?: boolean }) => Promise<ProjectFileHandle[]>;
+    showDirectoryPicker?: (options?: { mode?: "read" | "readwrite" }) => Promise<ProjectDirectoryHandle>;
 };
 
 const PROJECT_TYPES = [{ description: "Infinite Canvas Editor Project", accept: { "application/json": [".icproj"] } }];
@@ -36,6 +38,30 @@ export function decodeProjectFile(text: string): TimelineProject {
         throw new Error("invalid-project-file");
     }
     return project;
+}
+
+export async function chooseProjectDirectory() {
+    const picker = (window as PickerWindow).showDirectoryPicker;
+    if (!picker || !window.isSecureContext) throw new Error("directory-picker-unavailable");
+    try {
+        return await picker({ mode: "readwrite" });
+    } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") return null;
+        throw error;
+    }
+}
+
+async function writeProjectHandle(handle: ProjectFileHandle, content: string) {
+    const writable = await handle.createWritable();
+    await writable.write(content);
+    await writable.close();
+    return handle;
+}
+
+export async function saveProjectToDirectory(content: string, directory: ProjectDirectoryHandle, name: string) {
+    const handle = await directory.getFileHandle(name, { create: true });
+    await writeProjectHandle(handle, content);
+    return handle;
 }
 
 export async function saveProjectFile(content: string, suggestedName: string, handle?: ProjectFileHandle | null): Promise<{ saved: boolean; handle: ProjectFileHandle | null }> {
@@ -100,4 +126,28 @@ export async function openProjectFile(): Promise<{ text: string; name: string; h
         };
         input.click();
     });
+}
+
+export async function saveBlobFile(blob: Blob, suggestedName: string, extension: string, mimeType: string, description: string) {
+    const picker = (window as PickerWindow).showSaveFilePicker;
+    if (picker) {
+        try {
+            const handle = await picker({ suggestedName, types: [{ description, accept: { [mimeType]: [extension] } }] });
+            const writable = await handle.createWritable();
+            await writable.write(blob);
+            await writable.close();
+            return true;
+        } catch (error) {
+            if (error instanceof DOMException && error.name === "AbortError") return false;
+        }
+    }
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = suggestedName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return true;
 }

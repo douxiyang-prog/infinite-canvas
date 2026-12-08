@@ -1,4 +1,4 @@
-# Canvas Agent Manager
+# 酷鲸 AI Agent Manager
 
 Windows 桌面管理器，用于启动、停止和重启 Infinite Canvas Agent。
 

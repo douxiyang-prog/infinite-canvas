@@ -307,7 +307,7 @@ function normalizeSettings(value: unknown): ManagerSettings {
     if (!validPort(port)) throw new Error("端口必须在 1024 到 65535 之间");
     if (!validRuntime(input.runtime)) throw new Error("Agent 后端无效");
     if (input.runtime === "dsh" && !dshAvailable()) throw new Error("当前安装包不包含 DeepSeek Harness，请安装完整版");
-    if (input.runtime === "codex" && !codexAvailable()) throw new Error("当前安装包不包含 Codex，请安装完整版 Canvas Agent Manager");
+    if (input.runtime === "codex" && !codexAvailable()) throw new Error("当前安装包不包含 Codex，请安装完整版酷鲸 AI");
     const canvasUrl = String(input.canvasUrl || "").trim();
     if (canvasUrl) {
         let parsed: URL;
@@ -718,7 +718,7 @@ function createWindow() {
         minHeight: 600,
         show: false,
         backgroundColor: "#0f1115",
-        title: "Canvas Agent Manager",
+        title: "酷鲸 AI",
         icon: assetPath("icon.png"),
         webPreferences: {
             preload: path.join(__dirname, "preload.js"),
@@ -752,7 +752,7 @@ function trayImage() {
 
 function createTray() {
     tray = new Tray(trayImage());
-    tray.setToolTip("Canvas Agent Manager");
+    tray.setToolTip("酷鲸 AI");
     tray.on("double-click", showWindow);
     rebuildTrayMenu();
 }

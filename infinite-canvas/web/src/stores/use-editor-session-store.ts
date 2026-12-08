@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-import type { ProjectFileHandle } from "@/pages/editor/project-file";
+import type { ProjectDirectoryHandle, ProjectFileHandle } from "@/pages/editor/project-file";
 import type { EditorProjectMeta, EditorTimeline, MediaGroup, ReviewItem, ReviewNote, TimelineClip, TimelineSpec } from "@/pages/editor/types";
 
 type EditorFilters = { eps: string; pipeline: string; status: string; q: string; mine: boolean };
@@ -40,6 +40,8 @@ type EditorSession = {
     saveState: SaveState;
     timelineSpec: TimelineSpec | null;
     projectFileHandle: ProjectFileHandle | null;
+    projectDirectoryHandle: ProjectDirectoryHandle | null;
+    projectDirectoryPath: string;
     inbox: EditorInboxMedia[];
 };
 
@@ -69,6 +71,8 @@ const emptySession: EditorSession = {
     saveState: "idle",
     timelineSpec: null,
     projectFileHandle: null,
+    projectDirectoryHandle: null,
+    projectDirectoryPath: "",
     inbox: [],
 };
 
