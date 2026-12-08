@@ -2,10 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import { Modal, Spin } from "antd";
 import { useTranslation } from "react-i18next";
 
+import { cn } from "@/lib/utils";
 import { fetchCgtwFiles, type CgtwFileEntry } from "@/services/api/cgtw";
 
+import { CLIP_COLORS } from "./clip-colors";
+
 import type { ReviewItem } from "./types";
-import { formatBytes, mapLimit } from "./utils";
+import { formatBytes, mapLimit, withCgtwFilePaths } from "./utils";
 
 export type ShotVersion = { taskId: string; file: CgtwFileEntry };
 
@@ -26,7 +29,7 @@ export function useShotVersions(item: ReviewItem | null, enabled = true) {
             const results = await mapLimit(taskIds, 4, async (taskId) => {
                 try {
                     const list = await fetchCgtwFiles(item.db, taskId, "review");
-                    return list.entries.filter((file) => !file.isDir && file.importKind).map((file) => ({ taskId, file }));
+                    return withCgtwFilePaths(list).filter((file) => !file.isDir && file.importKind).map((file) => ({ taskId, file }));
                 } catch {
                     return [];
                 }
@@ -76,12 +79,25 @@ export function ShotVersions({ item, onPick, actionLabel, compact }: { item: Rev
     );
 }
 
-export function VersionPickerDialog({ open, item, onClose, onPick }: { open: boolean; item: ReviewItem | null; onClose: () => void; onPick: (version: ShotVersion) => void }) {
+export function VersionPickerDialog({ open, item, onClose, onPick }: { open: boolean; item: ReviewItem | null; onClose: () => void; onPick: (version: ShotVersion, color?: string) => void }) {
     const { t } = useTranslation();
+    const [color, setColor] = useState("");
+    useEffect(() => {
+        if (open) setColor("");
+    }, [open, item?.id]);
     return (
         <Modal open={open} title={t("editor.versions.replaceTitle")} footer={null} width={520} onCancel={onClose} destroyOnHidden>
             {item ? <div className="mb-2 text-xs text-stone-500">{item.eps} · {item.shot} · {item.version ? `v${item.version}` : t("editor.versions.current")}</div> : null}
-            <ShotVersions item={item} compact actionLabel={t("editor.versions.replace")} onPick={(version) => { onPick(version); onClose(); }} />
+            <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 text-[11px] text-stone-500">{t("editor.versions.clipColor")}</span>
+                <button type="button" className={cn("grid size-5 place-items-center rounded-full border border-stone-300 text-[9px] text-stone-500 dark:border-stone-600", color === "" && "ring-2 ring-amber-500")} title={t("editor.colors.default")} onClick={() => setColor("")}>
+                    —
+                </button>
+                {CLIP_COLORS.map((entry) => (
+                    <button key={entry.id} type="button" className={cn("size-5 rounded-full border border-transparent", entry.swatch, color === entry.id && "ring-2 ring-amber-500")} title={t(entry.labelKey)} onClick={() => setColor(entry.id)} />
+                ))}
+            </div>
+            <ShotVersions item={item} compact actionLabel={t("editor.versions.replace")} onPick={(version) => { onPick(version, color || undefined); onClose(); }} />
         </Modal>
     );
 }

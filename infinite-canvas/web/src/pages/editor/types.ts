@@ -13,6 +13,7 @@ export type ReviewItem = {
     taskIds?: string[];
     title: string;
     url?: string;
+    sourcePath?: string;
     storageKey?: string;
     size?: number;
     mtime?: string;
@@ -33,6 +34,9 @@ export type TimelineClip = {
     start: number;
     duration: number;
     inPoint: number;
+    color?: string;
+    label?: string;
+    sourcePath?: string;
 };
 
 export type TimelineSpec = {

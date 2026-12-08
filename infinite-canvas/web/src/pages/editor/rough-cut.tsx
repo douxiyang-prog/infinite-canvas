@@ -1,13 +1,14 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { App, Button } from "antd";
-import { Eye, EyeOff, Pause, Play, Plus, Scissors, SkipBack, SkipForward, Trash2, ZoomIn, ZoomOut } from "lucide-react";
+import { Download, Eye, EyeOff, Pause, Play, Plus, Scissors, SkipBack, SkipForward, Trash2, ZoomIn, ZoomOut } from "lucide-react";
 import { nanoid } from "nanoid";
 
 import { cn } from "@/lib/utils";
 import { useThemeStore } from "@/stores/use-theme-store";
 
 import { EDITOR_FPS, formatTimecode, readMediaDuration } from "./utils";
+import { clipColorClass } from "./clip-colors";
 import type { ReviewItem, TimelineClip, TimelineSpec } from "./types";
 
 const peakCache = new Map<string, number[]>();
@@ -34,9 +35,10 @@ type RoughCutProps = {
     onClipsChange?: () => void;
     onRequestReplace?: (itemId: string) => void;
     onSelectClip?: (clip: TimelineClip | null) => void;
+    onExportXml?: () => void;
 };
 
-export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function RoughCut({ items, selectedItemId, active, mode = "rough", timelineSpec, trackLabels, onSelectItem, onActiveItemChange, onClipsChange, onRequestReplace, onSelectClip }, ref) {
+export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function RoughCut({ items, selectedItemId, active, mode = "rough", timelineSpec, trackLabels, onSelectItem, onActiveItemChange, onClipsChange, onRequestReplace, onSelectClip, onExportXml }, ref) {
     const { message } = App.useApp();
     const theme = useThemeStore((state) => state.theme);
     const { t } = useTranslation();
@@ -79,7 +81,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                     seconds = 5;
                 }
                 const duration = Math.max(1, Math.round(seconds * EDITOR_FPS));
-                built.push({ id: nanoid(), itemId: shot.itemId, track: targetTrack, start, duration, inPoint: 0 });
+                built.push({ id: nanoid(), itemId: shot.itemId, track: targetTrack, start, duration, inPoint: 0, label: item.title, sourcePath: item.sourcePath });
                 start += duration;
                 setBuildProgress({ done: index + 1, total: timelineSpec.shots.length });
                 if (cancelled) return;
@@ -301,7 +303,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         const frames = Math.max(1, Math.round(seconds * EDITOR_FPS));
         const track: "V1" | "A1" = sourceItem.importKind === "audio" ? "A1" : "V1";
         const start = clipsRef.current.filter((clip) => clip.track === track).reduce((max, clip) => Math.max(max, clip.start + clip.duration), 0);
-        const clip: TimelineClip = { id: nanoid(), itemId: sourceItem.id, track, start, duration: frames, inPoint: 0 };
+        const clip: TimelineClip = { id: nanoid(), itemId: sourceItem.id, track, start, duration: frames, inPoint: 0, label: sourceItem.title, sourcePath: sourceItem.sourcePath };
         setClips((previous) => [...previous, clip]);
         setSelectedClipId(clip.id);
         message.success(t("editor.messages.addedTo", { track }));
@@ -561,6 +563,9 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                     >
                         <Plus className="size-3.5" />
                     </button>
+                    <button type="button" className="flex items-center gap-1 rounded px-1.5 py-1 text-[10px] hover:bg-black/5 disabled:opacity-30 dark:hover:bg-white/10" title={t("editor.rough.exportXml")} disabled={!clips.length} onClick={onExportXml}>
+                        <Download className="size-3.5" /> XML
+                    </button>
                     <span className="ml-auto">{t("editor.rough.zoom")}</span>
                     <button type="button" className="grid size-6 place-items-center rounded hover:bg-black/5 dark:hover:bg-white/10" onClick={() => setPxPerFrame((value) => Math.max(0.5, value - 0.5))}>
                         <ZoomOut className="size-3.5" />
@@ -658,13 +663,15 @@ function ClipView({
 }) {
     const { t } = useTranslation();
     const placeholder = item?.kind === "placeholder";
+    const missing = !item && !placeholder;
+    const colorClass = !placeholder && !audio && !missing ? clipColorClass(clip.color) : undefined;
     return (
         <div
             role="button"
             tabIndex={0}
             className={cn(
                 "absolute top-1 bottom-1 overflow-hidden rounded border text-[10px]",
-                placeholder ? "border-dashed border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-200" : audio ? "border-violet-300 bg-violet-50 text-violet-700 dark:border-violet-700 dark:bg-violet-950/60 dark:text-violet-200" : "border-sky-300 bg-sky-50 text-sky-700 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-200",
+                placeholder ? "border-dashed border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/30 dark:text-rose-200" : missing ? "border-dashed border-stone-400 bg-stone-100 text-stone-500 dark:border-stone-600 dark:bg-stone-900 dark:text-stone-400" : audio ? "border-violet-300 bg-violet-50 text-violet-700 dark:border-violet-700 dark:bg-violet-950/60 dark:text-violet-200" : colorClass ?? "border-sky-300 bg-sky-50 text-sky-700 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-200",
                 selected && "outline outline-2 outline-amber-500",
             )}
             style={{ left: clip.start * pxPerFrame, width: Math.max(2, clip.duration * pxPerFrame) }}
@@ -694,7 +701,7 @@ function ClipView({
                 if (event.key === "Enter") onSelect();
             }}
         >
-            <span className="absolute left-1 top-0.5 z-10 max-w-[calc(100%-8px)] truncate text-stone-800 dark:text-stone-100">{placeholder ? t("editor.rough.clipNotUploaded", { shot: item?.shot ?? "" }) : item?.title || clip.itemId}</span>
+            <span className="absolute left-1 top-0.5 z-10 max-w-[calc(100%-8px)] truncate text-stone-800 dark:text-stone-100">{placeholder ? t("editor.rough.clipNotUploaded", { shot: item?.shot ?? "" }) : missing ? `${t("editor.rough.clipMissing")} · ${clip.label || clip.itemId}` : item?.title || clip.label || clip.itemId}</span>
             {!audio && !placeholder && item?.url ? <Waveform url={item.url} /> : null}
             {editable ? (
                 <>

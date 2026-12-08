@@ -7,7 +7,7 @@ import { cgtwFileUrl, fetchCgtwFiles, type CgtwFileEntry, type CgtwTask } from "
 import { uploadMediaFile } from "@/services/file-storage";
 
 import type { ReviewItem } from "./types";
-import { fetchEpisodeTasks, formatBytes, groupByShot, mapLimit } from "./utils";
+import { fetchEpisodeTasks, formatBytes, groupByShot, mapLimit, withCgtwFilePaths } from "./utils";
 
 type ShotEntry = { shot: string; tasks: CgtwTask[] };
 type ShotFile = { task: CgtwTask; file: CgtwFileEntry };
@@ -94,7 +94,7 @@ export function ManualImportDialog({
         const results = await mapLimit(entry.tasks, 4, async (task) => {
             try {
                 const list = await fetchCgtwFiles(db, task.id, "review");
-                return list.entries.filter((file) => !file.isDir && file.importKind).map((file) => ({ task, file }));
+                return withCgtwFilePaths(list).filter((file) => !file.isDir && file.importKind).map((file) => ({ task, file }));
             } catch {
                 return [];
             }
@@ -167,6 +167,7 @@ export function ManualImportDialog({
                     url: cgtwFileUrl(db, task.id, "review", file.name),
                     size: file.size,
                     mtime: file.mtime,
+                    sourcePath: file.path,
                 });
             }
         }

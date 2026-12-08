@@ -61,7 +61,7 @@ export const fetchEditorCgtwTasks = (db: string, filters: { mine: boolean; eps: 
 export const fetchCgtwNotes = async (db: string, taskId: string) => (await request<{ notes: CgtwNote[] }>(`/notes?${params({ db, taskId })}`)).notes;
 
 export type CgtwSubmitKind = "review" | "render";
-export type CgtwFileEntry = { name: string; version: number | null; isDir: boolean; size: number; mtime: string; importKind: "image" | "video" | null };
+export type CgtwFileEntry = { name: string; version: number | null; isDir: boolean; size: number; mtime: string; importKind: "image" | "video" | null; path?: string };
 export type CgtwFileList = { dir: string; exists: boolean; entries: CgtwFileEntry[] };
 
 export const fetchCgtwFiles = (db: string, taskId: string, kind: CgtwSubmitKind) => request<CgtwFileList>(`/files?${params({ db, taskId, kind })}`);

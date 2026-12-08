@@ -1,4 +1,4 @@
-import { fetchEditorCgtwTasks, type CgtwTask } from "@/services/api/cgtw";
+import { fetchEditorCgtwTasks, type CgtwFileList, type CgtwTask } from "@/services/api/cgtw";
 
 import type { ReviewItem } from "./types";
 
@@ -53,6 +53,12 @@ export async function fetchEpisodeTasks(db: string, eps: string, filters: { mine
         offset += result.items.length;
     }
     return tasks;
+}
+
+export function withCgtwFilePaths(list: CgtwFileList) {
+    const separator = list.dir.includes("\\") ? "\\" : "/";
+    const base = list.dir.replace(/[\\/]+$/, "");
+    return list.entries.map((entry) => ({ ...entry, path: `${base}${separator}${entry.name}` }));
 }
 
 export function groupByShot(tasks: CgtwTask[]) {
