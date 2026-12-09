@@ -2,6 +2,7 @@
 
 ## Unreleased
 
++ [新增] 剪辑台聊天控制扩展：新增素材入轨、按 id/时间选择片段、移动片段（含换轨）、裁切头尾、在播放头分割、批量删除、撤销/重做、设置/清除入出点，共 10 个编辑器工具；`editor_get_state` 现在返回素材池素材明细，便于按 itemId 入轨。
 + [修复] Codex 运行时使用 Canvas 语言渠道时，Base URL 未带 `/v1` 会被 Codex 拼成 `/provider/responses` 并被 nginx 静态前端以 405 拒绝；现在与 DeepSeek Harness 一致自动补 `/v1`，请求落到 `/provider/v1/responses`。
 + [新增] 剪辑台支持聊天控制：打开剪辑台并连接本机 Agent 后，助手可读取工程/时间线/播放头/入出点/选择状态，并执行跳转播放头、全选或选择播放头前后片段、在播放头插入空隙；命令经 Agent 队列下发，超时或剪辑台未打开会明确报错。
 + [调整] Agent Manager 启动时自动把 `~/.codex/config.toml` 中 `infinite-canvas` MCP 指向安装包内置 Agent，通过 Manager 自带 Electron 运行，无需本机安装 Node.js；保留其他配置并备份原文件。

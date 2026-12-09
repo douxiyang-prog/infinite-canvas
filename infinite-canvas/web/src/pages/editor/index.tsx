@@ -1334,8 +1334,19 @@ export default function EditorPage() {
                 inPoint: clip.inPoint / EDITOR_FPS,
             })),
             selection: player?.getSelection() ?? [],
-            mediaPool: { items: items.length, groups: mediaGroups.length },
-            capabilities: ["state", "seek", "select", "insert_gap"],
+            mediaPool: {
+                count: items.length,
+                groups: mediaGroups.length,
+                items: items.map((item) => ({
+                    id: item.id,
+                    title: item.title,
+                    shot: item.shot,
+                    kind: item.kind,
+                    importKind: item.importKind,
+                    groupId: item.groupId || "",
+                })),
+            },
+            capabilities: ["state", "seek", "select", "insert_gap", "select_clips", "move_clip", "trim_clip", "split", "delete_clips", "insert_media", "undo", "redo", "set_in_out", "clear_in_out"],
         };
     };
     const editorAgentStateRef = useRef(buildEditorAgentState);
@@ -1364,6 +1375,65 @@ export default function EditorPage() {
             const count = player.insertGap(seconds);
             return { action: "insert_gap", seconds, shifted: count };
         }
+        if (command.type === "select_clips") {
+            const clipIds = Array.isArray(command.payload.clipIds) ? command.payload.clipIds.map(String) : [];
+            const time = Number(command.payload.time);
+            const track = command.payload.track ? String(command.payload.track) : undefined;
+            const additive = Boolean(command.payload.additive);
+            const count = Number.isFinite(time) ? player.selectClipsAt(time, track, additive) : player.selectClips(clipIds, additive);
+            return { action: "select_clips", count, selection: player.getSelection() };
+        }
+        if (command.type === "move_clip") {
+            const clipIds = Array.isArray(command.payload.clipIds) ? command.payload.clipIds.map(String) : [];
+            const to = Number(command.payload.to);
+            const offset = Number(command.payload.offset);
+            const track = command.payload.track ? String(command.payload.track) : undefined;
+            const moved = player.moveClips(clipIds, {
+                toSeconds: Number.isFinite(to) ? to : undefined,
+                offsetSeconds: Number.isFinite(offset) ? offset : undefined,
+                track,
+            });
+            return { action: "move_clip", moved };
+        }
+        if (command.type === "trim_clip") {
+            const inPoint = Number(command.payload.inPoint);
+            const duration = Number(command.payload.duration);
+            const result = player.trimClip(command.payload.clipId ? String(command.payload.clipId) : undefined, {
+                inPointSeconds: Number.isFinite(inPoint) ? inPoint : undefined,
+                durationSeconds: Number.isFinite(duration) ? duration : undefined,
+            });
+            return { action: "trim_clip", ...result };
+        }
+        if (command.type === "split") return { action: "split", clipId: player.splitAtPlayhead() };
+        if (command.type === "delete_clips") {
+            const clipIds = Array.isArray(command.payload.clipIds) ? command.payload.clipIds.map(String) : [];
+            return { action: "delete_clips", deleted: player.deleteClips(clipIds) };
+        }
+        if (command.type === "insert_media") {
+            const itemId = String(command.payload.itemId || "");
+            if (!itemId) throw new Error("缺少 itemId");
+            const at = Number(command.payload.at);
+            const result = await player.insertMedia(itemId, {
+                atSeconds: Number.isFinite(at) ? at : undefined,
+                track: command.payload.track ? String(command.payload.track) : undefined,
+            });
+            return { action: "insert_media", ...result };
+        }
+        if (command.type === "undo") return { action: "undo", done: player.undo() };
+        if (command.type === "redo") return { action: "redo", done: player.redo() };
+        if (command.type === "set_in_out") {
+            const inSeconds = Number(command.payload.in);
+            const outSeconds = Number(command.payload.out);
+            const current = player.getInOut();
+            const nextIn = Number.isFinite(inSeconds) ? Math.round(inSeconds * EDITOR_FPS) : current.in;
+            const nextOut = Number.isFinite(outSeconds) ? Math.round(outSeconds * EDITOR_FPS) : current.out;
+            player.setInOut(nextIn, nextOut);
+            return { action: "set_in_out", in: nextIn === null ? null : nextIn / EDITOR_FPS, out: nextOut === null ? null : nextOut / EDITOR_FPS };
+        }
+        if (command.type === "clear_in_out") {
+            player.setInOut(null, null);
+            return { action: "clear_in_out" };
+        }
         throw new Error("不支持的剪辑台指令");
     };
     const executeEditorAgentCommandRef = useRef(executeEditorAgentCommand);
@@ -1379,7 +1449,7 @@ export default function EditorPage() {
             try {
                 if (!registered) {
                     const state = editorAgentStateRef.current();
-                    await registerEditorAgent(sessionId, { project: state.project, timeline: state.timeline, clips: (state.clips as unknown[]).length }, ["state", "seek", "select", "insert_gap"]);
+                    await registerEditorAgent(sessionId, { project: state.project, timeline: state.timeline, clips: (state.clips as unknown[]).length }, ["state", "seek", "select", "insert_gap", "select_clips", "move_clip", "trim_clip", "split", "delete_clips", "insert_media", "undo", "redo", "set_in_out", "clear_in_out"]);
                     registered = true;
                 }
                 const result = await fetchEditorAgentCommands(sessionId);

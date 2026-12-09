@@ -1,8 +1,23 @@
 import crypto from "node:crypto";
 
+export type EditorCommandType =
+    | "seek"
+    | "select"
+    | "insert_gap"
+    | "select_clips"
+    | "move_clip"
+    | "trim_clip"
+    | "split"
+    | "delete_clips"
+    | "insert_media"
+    | "undo"
+    | "redo"
+    | "set_in_out"
+    | "clear_in_out";
+
 export type EditorCommand = {
     id: string;
-    type: "seek" | "select" | "insert_gap";
+    type: EditorCommandType;
     payload: Record<string, unknown>;
     status: "pending" | "running" | "done" | "error";
     createdAt: number;

@@ -13,6 +13,7 @@ import { clipsAfter, clipsBefore, clipsInRange, moveClipGroup, shiftClipsAfter }
 import type { ReviewItem, TimelineClip, TimelineSpec } from "./types";
 
 const peakCache = new Map<string, number[]>();
+const videoTrackOrder: Exclude<TimelineClip["track"], "A1">[] = ["V1", "V2", "V3"];
 
 export type RoughCutHandle = {
     seekSeconds: (seconds: number) => void;
@@ -29,6 +30,15 @@ export type RoughCutHandle = {
     selectBefore: () => number;
     selectAfter: () => number;
     insertGap: (seconds: number) => number;
+    selectClips: (ids: string[], additive?: boolean) => number;
+    selectClipsAt: (seconds: number, track?: string, additive?: boolean) => number;
+    moveClips: (ids: string[], opts: { toSeconds?: number; offsetSeconds?: number; track?: string }) => number;
+    trimClip: (id: string | undefined, opts: { inPointSeconds?: number; durationSeconds?: number }) => { clipId: string; start: number; duration: number; inPoint: number };
+    splitAtPlayhead: () => string;
+    deleteClips: (ids: string[]) => number;
+    insertMedia: (itemId: string, opts: { atSeconds?: number; track?: string }) => Promise<{ clipId: string; track: string; start: number; duration: number }>;
+    undo: () => boolean;
+    redo: () => boolean;
 };
 
 type RoughCutProps = {
@@ -460,7 +470,24 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         selectBefore: () => selectBefore(),
         selectAfter: () => selectAfter(),
         insertGap: (seconds: number) => insertGapBySeconds(seconds),
-    }), [inFrame, outFrame, selectedClipIds]);
+        selectClips: (ids, additive) => selectClips(ids, additive),
+        selectClipsAt: (seconds, track, additive) => selectClipsAt(seconds, track, additive),
+        moveClips: (ids, opts) => moveClips(ids, opts),
+        trimClip: (id, opts) => trimClip(id, opts),
+        splitAtPlayhead: () => splitAtPlayhead(),
+        deleteClips: (ids) => deleteClips(ids),
+        insertMedia: (itemId, opts) => insertMedia(itemId, opts),
+        undo: () => {
+            if (!pastRef.current.length) return false;
+            undo();
+            return true;
+        },
+        redo: () => {
+            if (!futureRef.current.length) return false;
+            redo();
+            return true;
+        },
+    }), [inFrame, outFrame, selectedClipIds, primaryClipId, itemById]);
 
     const step = (delta: number) => {
         seek(playheadRef.current + delta);
@@ -579,6 +606,134 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
     const insertGap = () => {
         insertGapBySeconds(gapSeconds);
         setGapOpen(false);
+    };
+
+    const applySelection = (ids: string[], additive: boolean) => {
+        const hit = clipsRef.current.filter((clip) => ids.includes(clip.id));
+        if (additive) {
+            setSelectedClipIds((previous) => new Set([...previous, ...hit.map((clip) => clip.id)]));
+        } else {
+            setSelectedClipIds(new Set(hit.map((clip) => clip.id)));
+        }
+        setPrimaryClipId(hit[0]?.id ?? "");
+        return hit.length;
+    };
+
+    const selectClips = (ids: string[], additive = false) => applySelection(ids, additive);
+
+    const selectClipsAt = (seconds: number, track?: string, additive = false) => {
+        const at = Math.round(seconds * EDITOR_FPS);
+        const hit = clipsRef.current.filter((clip) => (!track || clip.track === track) && clip.start <= at && at < clip.start + clip.duration);
+        return applySelection(hit.map((clip) => clip.id), additive);
+    };
+
+    const moveClips = (ids: string[], opts: { toSeconds?: number; offsetSeconds?: number; track?: string }) => {
+        const wanted = new Set(ids.length ? ids : [...selectedClipIds]);
+        const targets = clipsRef.current.filter((clip) => wanted.has(clip.id));
+        if (!targets.length) throw new Error("没有可移动的片段");
+        const minStart = Math.min(...targets.map((clip) => clip.start));
+        let delta = typeof opts.offsetSeconds === "number" ? Math.round(opts.offsetSeconds * EDITOR_FPS) : 0;
+        if (typeof opts.toSeconds === "number") delta = Math.round(opts.toSeconds * EDITOR_FPS) - minStart;
+        delta = Math.max(delta, -minStart);
+        let trackMap: Map<string, TimelineClip["track"]> | null = null;
+        if (opts.track) {
+            const target = opts.track as TimelineClip["track"];
+            const audioTargets = targets.filter((clip) => clip.track === "A1");
+            if (target === "A1") {
+                if (audioTargets.length !== targets.length) throw new Error("视频片段不能移动到音频轨 A1");
+                trackMap = new Map(targets.map((clip) => [clip.id, "A1" as const]));
+            } else {
+                if (audioTargets.length) throw new Error("音频片段不能移动到视频轨");
+                const primary = targets.find((clip) => clip.id === primaryClipId) ?? targets[0];
+                const minOrigin = Math.min(...targets.map((clip) => videoTrackOrder.indexOf(clip.track as Exclude<TimelineClip["track"], "A1">)));
+                const maxOrigin = Math.max(...targets.map((clip) => videoTrackOrder.indexOf(clip.track as Exclude<TimelineClip["track"], "A1">)));
+                const requested = videoTrackOrder.indexOf(target as Exclude<TimelineClip["track"], "A1">) - videoTrackOrder.indexOf(primary.track as Exclude<TimelineClip["track"], "A1">);
+                const rowDelta = Math.max(-minOrigin, Math.min(2 - maxOrigin, requested));
+                trackMap = new Map(
+                    targets.map((clip) => {
+                        const row = Math.max(0, Math.min(2, videoTrackOrder.indexOf(clip.track as Exclude<TimelineClip["track"], "A1">) + rowDelta));
+                        return [clip.id, videoTrackOrder[row] as TimelineClip["track"]];
+                    }),
+                );
+                const revealed = [...trackMap.values()].filter((track) => track === "V2" || track === "V3");
+                if (revealed.length) {
+                    setExtraTracks((previous) => {
+                        const next = new Set(previous);
+                        revealed.forEach((track) => next.add(track as "V2" | "V3"));
+                        return next;
+                    });
+                }
+            }
+        }
+        commitClips((previous) =>
+            previous.map((clip) => {
+                if (!wanted.has(clip.id)) return clip;
+                return { ...clip, start: clip.start + delta, track: trackMap?.get(clip.id) ?? clip.track };
+            }),
+        );
+        return targets.length;
+    };
+
+    const trimClip = (id: string | undefined, opts: { inPointSeconds?: number; durationSeconds?: number }) => {
+        const clip = clipsRef.current.find((item) => item.id === (id || primaryClipId));
+        if (!clip) throw new Error("片段不存在");
+        let next = { ...clip };
+        if (typeof opts.inPointSeconds === "number") {
+            const inPoint = Math.round(opts.inPointSeconds * EDITOR_FPS);
+            if (inPoint < 0) throw new Error("inPoint 不能为负数");
+            const shift = inPoint - clip.inPoint;
+            if (clip.start + shift < 0) throw new Error("裁切后片段起点为负");
+            if (clip.duration - shift < 1) throw new Error("入点超出片段长度");
+            next = { ...next, start: clip.start + shift, inPoint, duration: clip.duration - shift };
+        }
+        if (typeof opts.durationSeconds === "number") {
+            next = { ...next, duration: Math.max(1, Math.round(opts.durationSeconds * EDITOR_FPS)) };
+        }
+        commitClips((previous) => previous.map((item) => (item.id === clip.id ? next : item)));
+        selectOnly(clip.id);
+        return { clipId: clip.id, start: next.start / EDITOR_FPS, duration: next.duration / EDITOR_FPS, inPoint: next.inPoint / EDITOR_FPS };
+    };
+
+    const splitAtPlayhead = () => {
+        const clip = clipsRef.current.find((item) => item.id === primaryClipId);
+        if (!clip) throw new Error("请先选择要分割的片段");
+        const at = Math.round(playheadRef.current);
+        if (at <= clip.start || at >= clip.start + clip.duration) throw new Error("播放头不在选中片段内");
+        const leftDuration = at - clip.start;
+        const right: TimelineClip = { ...clip, id: nanoid(), start: at, duration: clip.duration - leftDuration, inPoint: clip.inPoint + leftDuration };
+        commitClips((previous) => previous.map((item) => (item.id === clip.id ? { ...item, duration: leftDuration } : item)).concat(right));
+        selectOnly(right.id);
+        return right.id;
+    };
+
+    const deleteClips = (ids: string[]) => {
+        const wanted = new Set(ids.length ? ids : [...selectedClipIds]);
+        if (!wanted.size) throw new Error("没有可删除的片段");
+        const count = clipsRef.current.filter((clip) => wanted.has(clip.id)).length;
+        if (!count) throw new Error("片段不存在");
+        commitClips((previous) => previous.filter((clip) => !wanted.has(clip.id)));
+        clearSelection();
+        return count;
+    };
+
+    const insertMedia = async (itemId: string, opts: { atSeconds?: number; track?: string }) => {
+        const item = itemById.get(itemId);
+        if (!item || item.kind !== "file" || !item.url) throw new Error("素材不存在或没有可播放地址");
+        if (item.importKind !== "audio" && item.importKind !== "video" && item.importKind !== "image") throw new Error("该素材类型不支持加入时间线");
+        const track = (opts.track as TimelineClip["track"]) || (item.importKind === "audio" ? "A1" : "V1");
+        if (item.importKind === "audio" && track !== "A1") throw new Error("音频素材只能放入 A1");
+        if (item.importKind !== "audio" && track === "A1") throw new Error("视频/图片素材只能放入视频轨");
+        const seconds = item.importKind === "image" ? 5 : await readMediaDuration(item.url, item.importKind);
+        const frames = Math.max(1, Math.round(seconds * EDITOR_FPS));
+        const start =
+            typeof opts.atSeconds === "number"
+                ? Math.max(0, Math.round(opts.atSeconds * EDITOR_FPS))
+                : clipsRef.current.filter((clip) => clip.track === track).reduce((max, clip) => Math.max(max, clip.start + clip.duration), 0);
+        const clip: TimelineClip = { id: nanoid(), itemId: item.id, track, start, duration: frames, inPoint: 0, label: item.title, sourcePath: item.sourcePath };
+        if (track === "V2" || track === "V3") setExtraTracks((previous) => new Set([...previous, track]));
+        commitClips((previous) => [...previous, clip]);
+        selectOnly(clip.id);
+        return { clipId: clip.id, track, start: start / EDITOR_FPS, duration: frames / EDITOR_FPS };
     };
 
     const snapFrame = (value: number, excludeIds?: Set<string> | string) => {

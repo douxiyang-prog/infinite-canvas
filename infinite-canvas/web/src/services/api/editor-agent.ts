@@ -2,7 +2,7 @@ import { useAgentStore } from "@/stores/use-agent-store";
 
 export type EditorAgentCommand = {
     id: string;
-    type: "seek" | "select" | "insert_gap";
+    type: "seek" | "select" | "insert_gap" | "select_clips" | "move_clip" | "trim_clip" | "split" | "delete_clips" | "insert_media" | "undo" | "redo" | "set_in_out" | "clear_in_out";
     payload: Record<string, unknown>;
 };
 

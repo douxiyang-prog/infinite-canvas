@@ -478,6 +478,67 @@ export class CanvasSession {
             if (!Number.isFinite(seconds) || seconds <= 0) throw new Error("seconds 必须是正数");
             return await editorBridge.run("insert_gap", { seconds });
         }
+        if (name === "editor_select_clips") {
+            const clipIds = Array.isArray(input.clipIds) ? input.clipIds.map(String).filter(Boolean) : undefined;
+            const time = Number(input.time);
+            if (!clipIds?.length && !Number.isFinite(time)) throw new Error("请提供 clipIds 或 time");
+            return await editorBridge.run("select_clips", {
+                clipIds: clipIds?.length ? clipIds : undefined,
+                time: Number.isFinite(time) ? time : undefined,
+                track: input.track,
+                additive: Boolean(input.additive),
+            });
+        }
+        if (name === "editor_move_clip") {
+            const to = Number(input.to);
+            const offset = Number(input.offset);
+            if (!Number.isFinite(to) && !Number.isFinite(offset)) throw new Error("请提供 to 或 offset");
+            const clipIds = Array.isArray(input.clipIds) ? input.clipIds.map(String).filter(Boolean) : undefined;
+            return await editorBridge.run("move_clip", {
+                clipIds: clipIds?.length ? clipIds : undefined,
+                to: Number.isFinite(to) ? to : undefined,
+                offset: Number.isFinite(offset) ? offset : undefined,
+                track: input.track,
+            });
+        }
+        if (name === "editor_trim_clip") {
+            const inPoint = Number(input.inPoint);
+            const duration = Number(input.duration);
+            if (!Number.isFinite(inPoint) && !Number.isFinite(duration)) throw new Error("请提供 inPoint 或 duration");
+            if (Number.isFinite(inPoint) && inPoint < 0) throw new Error("inPoint 不能为负数");
+            if (Number.isFinite(duration) && duration <= 0) throw new Error("duration 必须是正数");
+            return await editorBridge.run("trim_clip", {
+                clipId: input.clipId ? String(input.clipId) : undefined,
+                inPoint: Number.isFinite(inPoint) ? inPoint : undefined,
+                duration: Number.isFinite(duration) ? duration : undefined,
+            });
+        }
+        if (name === "editor_split") return await editorBridge.run("split", {});
+        if (name === "editor_delete_clips") {
+            const clipIds = Array.isArray(input.clipIds) ? input.clipIds.map(String).filter(Boolean) : undefined;
+            return await editorBridge.run("delete_clips", { clipIds: clipIds?.length ? clipIds : undefined });
+        }
+        if (name === "editor_insert_media") {
+            const itemId = String(input.itemId || "");
+            if (!itemId) throw new Error("itemId 不能为空");
+            const at = Number(input.at);
+            if (Number.isFinite(at) && at < 0) throw new Error("at 不能为负数");
+            return await editorBridge.run("insert_media", { itemId, at: Number.isFinite(at) ? at : undefined, track: input.track });
+        }
+        if (name === "editor_undo") return await editorBridge.run("undo", {});
+        if (name === "editor_redo") return await editorBridge.run("redo", {});
+        if (name === "editor_set_in_out") {
+            const inSeconds = Number(input.in);
+            const outSeconds = Number(input.out);
+            if (!Number.isFinite(inSeconds) && !Number.isFinite(outSeconds)) throw new Error("请提供 in 或 out");
+            if (Number.isFinite(inSeconds) && inSeconds < 0) throw new Error("in 不能为负数");
+            if (Number.isFinite(outSeconds) && outSeconds < 0) throw new Error("out 不能为负数");
+            return await editorBridge.run("set_in_out", {
+                in: Number.isFinite(inSeconds) ? inSeconds : undefined,
+                out: Number.isFinite(outSeconds) ? outSeconds : undefined,
+            });
+        }
+        if (name === "editor_clear_in_out") return await editorBridge.run("clear_in_out", {});
         throw new Error(`未知剪辑台工具：${name}`);
     }
 

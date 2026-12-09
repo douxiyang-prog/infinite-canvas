@@ -739,6 +739,16 @@ function toolName(name: string) {
     if (name === "editor_seek") return "剪辑台跳转";
     if (name === "editor_select") return "剪辑台选择";
     if (name === "editor_insert_gap") return "剪辑台插入空隙";
+    if (name === "editor_select_clips") return "剪辑台选择片段";
+    if (name === "editor_move_clip") return "剪辑台移动片段";
+    if (name === "editor_trim_clip") return "剪辑台裁切";
+    if (name === "editor_split") return "剪辑台分割";
+    if (name === "editor_delete_clips") return "剪辑台删除片段";
+    if (name === "editor_insert_media") return "剪辑台加入素材";
+    if (name === "editor_undo") return "剪辑台撤销";
+    if (name === "editor_redo") return "剪辑台重做";
+    if (name === "editor_set_in_out") return "剪辑台入出点";
+    if (name === "editor_clear_in_out") return "剪辑台清除入出点";
     if (name === "generation_get_status") return "生成任务状态";
     return name ? `调用工具：${name}` : "工具操作";
 }
