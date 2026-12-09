@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { Popover } from "antd";
 import { Sparkles } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { buildCanvasResourceReferences, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import { isImeComposing, isPlainEnterKey } from "@/lib/keyboard-event";
+import { captureContentEditableRange, insertTextIntoContentEditable } from "@/lib/voice-input-insertion";
 import type { AgentSkillSummary } from "@/services/api/canvas-agent";
 import { useAgentSkillStore } from "@/stores/use-agent-skill-store";
 import { useAgentStore, type AgentCanvasReference, type AgentSkillReference } from "@/stores/use-agent-store";
@@ -16,7 +17,7 @@ type ComposerCommand = { type: "skill" | "resource"; query: string; length: numb
 type ComposerCandidate = { type: "skill"; skill: AgentSkillSummary } | { type: "resource"; reference: CanvasResourceReference };
 type ReferenceHover = { reference: AgentCanvasReference; left: number; top: number; width: number; height: number };
 
-export function AgentChatPromptInput({ value, disabled, placeholder, theme, onChange, onSubmit, onAddFiles }: {
+type AgentChatPromptInputProps = {
     value: string;
     disabled?: boolean;
     placeholder: string;
@@ -24,11 +25,18 @@ export function AgentChatPromptInput({ value, disabled, placeholder, theme, onCh
     onChange: (value: string) => void;
     onSubmit: () => void;
     onAddFiles?: (files: FileList | File[] | null) => void | Promise<void>;
-}) {
+};
+
+export type AgentChatPromptInputHandle = {
+    insertText: (text: string) => void;
+};
+
+export const AgentChatPromptInput = forwardRef<AgentChatPromptInputHandle, AgentChatPromptInputProps>(function AgentChatPromptInput({ value, disabled, placeholder, theme, onChange, onSubmit, onAddFiles }, ref) {
     const containerRef = useRef<HTMLDivElement>(null);
     const editorRef = useRef<HTMLDivElement>(null);
     const composingRef = useRef(false);
     const lastEmittedRef = useRef(value);
+    const savedRangeRef = useRef<Range | null>(null);
     const skills = useAgentSkillStore((state) => state.skills);
     const skillsLoading = useAgentSkillStore((state) => state.loading);
     const selectedSkill = useAgentSkillStore((state) => state.selectedSkill);
@@ -79,6 +87,21 @@ export function AgentChatPromptInput({ value, disabled, placeholder, theme, onCh
         setCommand(null);
         setActiveIndex(0);
     };
+
+    const rememberSelection = () => {
+        const editor = editorRef.current;
+        if (editor) savedRangeRef.current = captureContentEditableRange(editor);
+    };
+
+    useImperativeHandle(ref, () => ({
+        insertText(text) {
+            const editor = editorRef.current;
+            if (!editor || !insertTextIntoContentEditable(editor, text, savedRangeRef.current)) return;
+            savedRangeRef.current = captureContentEditableRange(editor);
+            closeCommand();
+            syncFromEditor();
+        },
+    }));
 
     const syncCommand = () => {
         const text = textBeforeCaret(editorRef.current);
@@ -214,9 +237,14 @@ export function AgentChatPromptInput({ value, disabled, placeholder, theme, onCh
                     requestAnimationFrame(syncCommand);
                 }}
                 onKeyUp={(event) => {
-                    if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) syncCommand();
+                    if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+                        rememberSelection();
+                        syncCommand();
+                    }
                 }}
                 onClick={syncCommand}
+                onFocus={rememberSelection}
+                onMouseUp={rememberSelection}
                 onMouseOver={showReferencePreview}
                 onMouseLeave={() => setReferenceHover(null)}
                 onBlur={(event) => {
@@ -240,7 +268,7 @@ export function AgentChatPromptInput({ value, disabled, placeholder, theme, onCh
             {command ? <AgentCommandMenu command={command} candidates={candidates} activeIndex={Math.min(activeIndex, Math.max(candidates.length - 1, 0))} loading={command.type === "skill" && skillsLoading} theme={theme} onSelect={insertCandidate} /> : null}
         </div>
     );
-}
+});
 function AgentCommandMenu({ command, candidates, activeIndex, loading, theme, onSelect }: { command: ComposerCommand; candidates: ComposerCandidate[]; activeIndex: number; loading: boolean; theme: (typeof canvasThemes)[keyof typeof canvasThemes]; onSelect: (candidate: ComposerCandidate) => void }) {
     const { t } = useTranslation();
     const activeItemRef = useRef<HTMLButtonElement | null>(null);
