@@ -238,6 +238,41 @@ function providerSectionRange(text: string, provider: CodexProvider) {
     return { start: header.index, end: next ? afterHeader + next.index : text.length };
 }
 
+function mcpSectionRange(text: string, name: string) {
+    const header = new RegExp(`^[ \\t]*\\[mcp_servers\\.${escapeRegExp(name)}\\][ \\t]*\\r?\\n?`, "m").exec(text);
+    if (!header || header.index === undefined) return null;
+    const afterHeader = header.index + header[0].length;
+    const next = /^\s*\[/m.exec(text.slice(afterHeader));
+    return { start: header.index, end: next ? afterHeader + next.index : text.length };
+}
+
+async function ensureCodexMcpConfig() {
+    const file = codexConfigFile();
+    const entry = agentEntry();
+    if (!fs.existsSync(entry)) return;
+    if (!codexAvailable() && !fs.existsSync(file)) return;
+    let text = "";
+    try {
+        text = fs.readFileSync(file, "utf8");
+    } catch {}
+    const section = [
+        "[mcp_servers.infinite-canvas]",
+        `command = ${tomlString(process.execPath)}`,
+        `args = [${tomlString(agentEntry())}, "mcp"]`,
+        'env = { ELECTRON_RUN_AS_NODE = "1" }',
+        "startup_timeout_sec = 30",
+        "",
+    ].join("\n");
+    const range = mcpSectionRange(text, "infinite-canvas");
+    const next = range ? `${text.slice(0, range.start)}${section}${text.slice(range.end)}` : `${text.replace(/\s*$/, "")}${text.trim() ? "\n\n" : ""}${section}`;
+    if (next === text) return;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.canvas-agent-manager.bak`);
+    const temp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(temp, next, { mode: 0o600 });
+    fs.renameSync(temp, file);
+}
+
 async function writeCodexConfig(settings: ManagerSettings, apiKey: string) {
     const file = codexConfigFile();
     let text = "";
@@ -841,6 +876,11 @@ if (!lock) {
     app.on("second-instance", showWindow);
     app.whenReady().then(async () => {
         registerIpc();
+        try {
+            await ensureCodexMcpConfig();
+        } catch (error) {
+            appendLog(`Codex MCP 配置更新失败：${error instanceof Error ? error.message : String(error)}`);
+        }
         createWindow();
         createTray();
         const settings = loadSettings();

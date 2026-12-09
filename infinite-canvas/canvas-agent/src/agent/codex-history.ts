@@ -735,6 +735,10 @@ function toolName(name: string) {
     if (name === "prompts_search") return "搜索提示词";
     if (name === "assets_list") return "资产列表";
     if (name === "assets_add") return "添加资产";
+    if (name === "editor_get_state") return "读取剪辑台";
+    if (name === "editor_seek") return "剪辑台跳转";
+    if (name === "editor_select") return "剪辑台选择";
+    if (name === "editor_insert_gap") return "剪辑台插入空隙";
     if (name === "generation_get_status") return "生成任务状态";
     return name ? `调用工具：${name}` : "工具操作";
 }

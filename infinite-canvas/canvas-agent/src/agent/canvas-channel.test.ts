@@ -72,6 +72,22 @@ test("Codex uses the selected Canvas text model through a thread-level provider"
     }
 });
 
+test("Codex Canvas provider appends /v1 when the channel base URL omits it", () => {
+    setCanvasChannelConfig({
+        channelId: "channel-2",
+        channelName: "New API",
+        baseUrl: "http://192.168.1.68:3000/provider",
+        apiKey: "sk-secret",
+        model: "deepseek-flash",
+    });
+    try {
+        const config = codexCanvasProviderConfig();
+        assert.equal(config?.model_providers[CODEX_CANVAS_PROVIDER_ID].base_url, "http://192.168.1.68:3000/provider/v1");
+    } finally {
+        clearCanvasChannelConfig();
+    }
+});
+
 test("Canvas channel normalizes a host without a scheme", () => {
     setCanvasChannelConfig({
         channelId: "channel-1",

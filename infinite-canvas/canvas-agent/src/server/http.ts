@@ -13,6 +13,7 @@ import { messageMetadataStore } from "../agent/message-metadata.js";
 import type { AgentAttachment, AgentPermissionMode } from "../agent/types.js";
 import { AGENT_PROTOCOL_VERSION, CanvasSession } from "../canvas/session.js";
 import { createCgtwRouter } from "../cgtw/router.js";
+import { editorBridge } from "../editor/bridge.js";
 import { createMediaCacheRouter } from "./media-cache.js";
 import { DEFAULT_PORT, ensureSiteWorkspace, loadConfig, saveConfig, updateSiteWorkspace, type CanvasAgentConfig } from "../config.js";
 import { logger } from "../utils/logger.js";
@@ -192,6 +193,30 @@ export function startHttpServer() {
         res.type(path.extname(filePath)).send(await readFile(filePath));
     }));
     app.post("/api/tools", route(async (req, res) => res.json({ ok: true, result: await session.callTool(req.body?.name, req.body?.input || {}) })));
+    app.get("/editor/status", (_req, res) => res.json({ ok: true, ...editorBridge.status() }));
+    app.post("/editor/register", route(async (req, res) => {
+        res.json({ ok: true, ...editorBridge.register({ sessionId: String(req.body?.sessionId || ""), summary: req.body?.summary || {}, capabilities: Array.isArray(req.body?.capabilities) ? req.body.capabilities.map(String) : [] }) });
+    }));
+    app.post("/editor/heartbeat", route(async (req, res) => {
+        editorBridge.heartbeat(String(req.body?.sessionId || ""));
+        res.json({ ok: true });
+    }));
+    app.post("/editor/unregister", route(async (req, res) => {
+        editorBridge.unregister(String(req.body?.sessionId || ""));
+        res.json({ ok: true });
+    }));
+    app.post("/editor/state", route(async (req, res) => {
+        editorBridge.updateState(String(req.body?.sessionId || ""), req.body?.state || {});
+        res.json({ ok: true });
+    }));
+    app.get("/editor/commands", route(async (req, res) => {
+        const sessionId = String(req.query.sessionId || "");
+        res.json({ ok: true, commands: editorBridge.takeCommands(sessionId) });
+    }));
+    app.post("/editor/result", route(async (req, res) => {
+        editorBridge.complete(String(req.body?.sessionId || ""), String(req.body?.commandId || ""), Boolean(req.body?.ok), req.body?.result, req.body?.error ? String(req.body.error) : undefined);
+        res.json({ ok: true });
+    }));
     app.post("/agent/shutdown", (_req, res) => {
         res.json({ ok: true });
         setTimeout(() => {
@@ -668,9 +693,7 @@ export function startHttpServer() {
             if (agentRuntime !== "canvas") console.log("Ark Agent Plan key: set ARK_AGENT_PLAN_CN_API_KEY or CANVAS_DSH_API_KEY before starting.");
         } else {
             console.log("Agent runtime: Codex");
-            console.log("Codex MCP is not installed by this command.");
-            console.log("Optional MCP add: codex mcp add infinite-canvas -- npx -y @basketikun/canvas-agent@latest mcp");
-            console.log("Remove manually added MCP: codex mcp remove infinite-canvas");
+            console.log("Codex MCP 由 Canvas Agent Manager 启动时指向内置 Agent；手动运行时需自行配置 infinite-canvas MCP。");
         }
         if (logger.enabled) console.log(`Debug log: ${logger.filePath}`);
         logger.info("Canvas Agent started", { url: config.url, runtime: agentRuntime, workspace: ensureSiteWorkspace(config).workspacePath, debugLog: logger.filePath });

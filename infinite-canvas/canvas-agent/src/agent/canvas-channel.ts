@@ -60,6 +60,7 @@ export function canvasChannelModels() {
 /** 让 Codex 的模型请求复用 Canvas 文本渠道，同时只把凭证放在本机进程内存中。 */
 export function codexCanvasProviderConfig() {
     if (!channelConfig) return null;
+    const apiBaseUrl = /\/v1$/i.test(channelConfig.baseUrl) ? channelConfig.baseUrl : `${channelConfig.baseUrl}/v1`;
     return {
         model: channelConfig.model,
         model_provider: CODEX_CANVAS_PROVIDER_ID,
@@ -67,7 +68,7 @@ export function codexCanvasProviderConfig() {
         model_providers: {
             [CODEX_CANVAS_PROVIDER_ID]: {
                 name: `Canvas - ${channelConfig.channelName}`,
-                base_url: channelConfig.baseUrl,
+                base_url: apiBaseUrl,
                 wire_api: "responses",
                 experimental_bearer_token: channelConfig.apiKey,
             },

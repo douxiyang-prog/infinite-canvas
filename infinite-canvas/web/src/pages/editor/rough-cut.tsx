@@ -24,6 +24,11 @@ export type RoughCutHandle = {
     setHiddenTracks: (tracks: string[]) => void;
     getInOut: () => { in: number | null; out: number | null };
     setInOut: (inFrame: number | null, outFrame: number | null) => void;
+    getSelection: () => string[];
+    selectAll: () => number;
+    selectBefore: () => number;
+    selectAfter: () => number;
+    insertGap: (seconds: number) => number;
 };
 
 type RoughCutProps = {
@@ -450,7 +455,12 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
             setInFrame(nextIn);
             setOutFrame(nextOut);
         },
-    }), [inFrame, outFrame]);
+        getSelection: () => [...selectedClipIds],
+        selectAll: () => selectAll(),
+        selectBefore: () => selectBefore(),
+        selectAfter: () => selectAfter(),
+        insertGap: (seconds: number) => insertGapBySeconds(seconds),
+    }), [inFrame, outFrame, selectedClipIds]);
 
     const step = (delta: number) => {
         seek(playheadRef.current + delta);
@@ -541,24 +551,33 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         const all = clipsRef.current;
         setSelectedClipIds(new Set(all.map((clip) => clip.id)));
         setPrimaryClipId(all[0]?.id ?? "");
+        return all.length;
     };
 
     const selectBefore = () => {
         const hit = clipsBefore(clipsRef.current, playheadRef.current);
         setSelectedClipIds(new Set(hit.map((clip) => clip.id)));
         setPrimaryClipId(hit[0]?.id ?? "");
+        return hit.length;
     };
 
     const selectAfter = () => {
         const hit = clipsAfter(clipsRef.current, playheadRef.current);
         setSelectedClipIds(new Set(hit.map((clip) => clip.id)));
         setPrimaryClipId(hit[0]?.id ?? "");
+        return hit.length;
+    };
+
+    const insertGapBySeconds = (seconds: number) => {
+        const frames = Math.max(1, Math.round(seconds * EDITOR_FPS));
+        const at = Math.round(playheadRef.current);
+        const shifted = clipsRef.current.filter((clip) => clip.start >= at).length;
+        commitClips((previous) => shiftClipsAfter(previous, at, frames));
+        return shifted;
     };
 
     const insertGap = () => {
-        const frames = Math.max(1, Math.round(gapSeconds * EDITOR_FPS));
-        const at = Math.round(playheadRef.current);
-        commitClips((previous) => shiftClipsAfter(previous, at, frames));
+        insertGapBySeconds(gapSeconds);
         setGapOpen(false);
     };
 

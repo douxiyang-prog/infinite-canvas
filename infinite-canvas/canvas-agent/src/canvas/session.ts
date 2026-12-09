@@ -6,6 +6,7 @@ import { logger } from "../utils/logger.js";
 import { buildCanvasToolRequest, fitAttachmentNodeSize } from "./operations.js";
 import type { ToolName } from "./schemas.js";
 import { compactCanvasState, compactNode, isToolName, nextCanvasX, parseToolInput } from "./tools.js";
+import { editorBridge } from "../editor/bridge.js";
 import type { CanvasSnapshot } from "./types.js";
 
 type PendingRequest = { clientId: string; resolve: (value: unknown) => void; reject: (error: Error) => void };
@@ -441,6 +442,7 @@ export class CanvasSession {
         if (!isToolName(name)) throw new Error(`未知工具：${String(name)}`);
         logger.info("MCP tool called", { name, input: rawInput, targetClientId: this.targetClientId });
         const input = parseToolInput(name, rawInput) as Record<string, unknown>;
+        if (name.startsWith("editor_")) return await this.callEditorTool(name, input);
         if (SITE_TOOLS.has(name)) {
             if (!this.clients.size) throw new Error("当前没有已连接网页");
             return await this.requestCanvasTool(name, input);
@@ -456,6 +458,27 @@ export class CanvasSession {
         if (!this.clients.size) throw new Error("当前没有已连接画布");
         const request = buildCanvasToolRequest(name, input, this.canvasState);
         return await this.requestCanvasTool(request.name, request.input);
+    }
+
+    private async callEditorTool(name: ToolName, input: Record<string, unknown>) {
+        if (name === "editor_get_state") return editorBridge.state();
+        if (name === "editor_seek") {
+            const seconds = Number(input.seconds);
+            const frame = Number(input.frame);
+            if (!Number.isFinite(seconds) && !Number.isFinite(frame)) throw new Error("请提供 seconds 或 frame");
+            return await editorBridge.run("seek", { seconds: Number.isFinite(seconds) ? seconds : undefined, frame: Number.isFinite(frame) ? frame : undefined });
+        }
+        if (name === "editor_select") {
+            const mode = String(input.mode || "");
+            if (!["all", "before", "after"].includes(mode)) throw new Error("mode 必须是 all、before 或 after");
+            return await editorBridge.run("select", { mode });
+        }
+        if (name === "editor_insert_gap") {
+            const seconds = Number(input.seconds);
+            if (!Number.isFinite(seconds) || seconds <= 0) throw new Error("seconds 必须是正数");
+            return await editorBridge.run("insert_gap", { seconds });
+        }
+        throw new Error(`未知剪辑台工具：${name}`);
     }
 
     /** 将当前 turn 的附件转换为画布图片节点。 */

@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { fetchCgtwFacets, fetchCgtwFiles, fetchCgtwProjects, fetchCgtwSession, cgtwFileUrl, type CgtwFileEntry, type CgtwTask } from "@/services/api/cgtw";
 import { canvasFileUrl } from "@/services/api/files";
 import { clearAgentMediaCache } from "@/services/api/media-cache";
+import { completeEditorAgentCommand, fetchEditorAgentCommands, heartbeatEditorAgent, registerEditorAgent, unregisterEditorAgent, updateEditorAgentState, type EditorAgentCommand } from "@/services/api/editor-agent";
 import { selectAgentProjectDirectory, writeAgentProjectFile } from "@/services/api/media-cache";
 import { uploadMediaFile } from "@/services/file-storage";
 import { useAgentStore } from "@/stores/use-agent-store";
@@ -1309,6 +1310,102 @@ export default function EditorPage() {
             message.error(t("editor.local.xmlImportFailed"));
         }
     };
+
+    const buildEditorAgentState = (): Record<string, unknown> => {
+        const player = playerRef.current;
+        const clips = player?.getClips() ?? [];
+        const itemById = new Map(items.map((item) => [item.id, item]));
+        const inOut = player?.getInOut() ?? { in: null, out: null };
+        return {
+            project: project?.title || null,
+            timeline: timelines.find((timeline) => timeline.id === activeTimelineId)?.name || null,
+            mode,
+            playhead: (player?.getPlayhead() ?? 0) / EDITOR_FPS,
+            inPoint: inOut.in === null ? null : inOut.in / EDITOR_FPS,
+            outPoint: inOut.out === null ? null : inOut.out / EDITOR_FPS,
+            clips: clips.map((clip) => ({
+                id: clip.id,
+                itemId: clip.itemId,
+                title: itemById.get(clip.itemId)?.title || clip.label || clip.itemId,
+                shot: itemById.get(clip.itemId)?.shot || "",
+                track: clip.track,
+                start: clip.start / EDITOR_FPS,
+                duration: clip.duration / EDITOR_FPS,
+                inPoint: clip.inPoint / EDITOR_FPS,
+            })),
+            selection: player?.getSelection() ?? [],
+            mediaPool: { items: items.length, groups: mediaGroups.length },
+            capabilities: ["state", "seek", "select", "insert_gap"],
+        };
+    };
+    const editorAgentStateRef = useRef(buildEditorAgentState);
+    editorAgentStateRef.current = buildEditorAgentState;
+
+    const executeEditorAgentCommand = async (command: EditorAgentCommand) => {
+        const player = playerRef.current;
+        if (!player) throw new Error("剪辑台尚未就绪");
+        if (command.type === "seek") {
+            const frame = Number(command.payload.frame);
+            const seconds = Number(command.payload.seconds);
+            if (Number.isFinite(frame)) player.seekSeconds(frame / EDITOR_FPS);
+            else if (Number.isFinite(seconds)) player.seekSeconds(seconds);
+            else throw new Error("缺少 seconds 或 frame");
+            return { action: "seek", seconds: Number.isFinite(frame) ? frame / EDITOR_FPS : seconds };
+        }
+        if (command.type === "select") {
+            const mode = String(command.payload.mode || "");
+            const count = mode === "all" ? player.selectAll() : mode === "before" ? player.selectBefore() : mode === "after" ? player.selectAfter() : -1;
+            if (count < 0) throw new Error("选择模式不正确");
+            return { action: "select", mode, count };
+        }
+        if (command.type === "insert_gap") {
+            const seconds = Number(command.payload.seconds);
+            if (!Number.isFinite(seconds) || seconds <= 0) throw new Error("seconds 必须是正数");
+            const count = player.insertGap(seconds);
+            return { action: "insert_gap", seconds, shifted: count };
+        }
+        throw new Error("不支持的剪辑台指令");
+    };
+    const executeEditorAgentCommandRef = useRef(executeEditorAgentCommand);
+    executeEditorAgentCommandRef.current = executeEditorAgentCommand;
+
+    useEffect(() => {
+        if (!agentUrl || !agentToken) return;
+        const sessionId = nanoid();
+        let stopped = false;
+        let registered = false;
+        let timer = 0;
+        const tick = async () => {
+            try {
+                if (!registered) {
+                    const state = editorAgentStateRef.current();
+                    await registerEditorAgent(sessionId, { project: state.project, timeline: state.timeline, clips: (state.clips as unknown[]).length }, ["state", "seek", "select", "insert_gap"]);
+                    registered = true;
+                }
+                const result = await fetchEditorAgentCommands(sessionId);
+                for (const command of result.commands || []) {
+                    if (stopped) return;
+                    try {
+                        const value = await executeEditorAgentCommandRef.current(command);
+                        await completeEditorAgentCommand(sessionId, command.id, true, value);
+                    } catch (error) {
+                        await completeEditorAgentCommand(sessionId, command.id, false, undefined, error instanceof Error ? error.message : "执行失败");
+                    }
+                }
+                await heartbeatEditorAgent(sessionId);
+                await updateEditorAgentState(sessionId, editorAgentStateRef.current());
+            } catch {
+                registered = false;
+            }
+            if (!stopped) timer = window.setTimeout(tick, 700);
+        };
+        void tick();
+        return () => {
+            stopped = true;
+            window.clearTimeout(timer);
+            if (registered) void unregisterEditorAgent(sessionId).catch(() => undefined);
+        };
+    }, [agentUrl, agentToken]);
 
     const beginSidebarResize = (event: ReactPointerEvent<HTMLDivElement>) => {
         event.preventDefault();

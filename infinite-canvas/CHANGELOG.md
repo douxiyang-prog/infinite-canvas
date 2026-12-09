@@ -2,6 +2,9 @@
 
 ## Unreleased
 
++ [修复] Codex 运行时使用 Canvas 语言渠道时，Base URL 未带 `/v1` 会被 Codex 拼成 `/provider/responses` 并被 nginx 静态前端以 405 拒绝；现在与 DeepSeek Harness 一致自动补 `/v1`，请求落到 `/provider/v1/responses`。
++ [新增] 剪辑台支持聊天控制：打开剪辑台并连接本机 Agent 后，助手可读取工程/时间线/播放头/入出点/选择状态，并执行跳转播放头、全选或选择播放头前后片段、在播放头插入空隙；命令经 Agent 队列下发，超时或剪辑台未打开会明确报错。
++ [调整] Agent Manager 启动时自动把 `~/.codex/config.toml` 中 `infinite-canvas` MCP 指向安装包内置 Agent，通过 Manager 自带 Electron 运行，无需本机安装 Node.js；保留其他配置并备份原文件。
 + [新增] 剪辑台缓存 Tab 新增「一键清理本地缓存」，清理 CGTW 预览缓存和 MOV/MP4 转码/导出缓存，不影响素材池、工程文件和原始媒体。
 + [新增] 未启用 HTTPS 时「选择保存目录」自动回退到本机 Canvas Agent 的 Windows 文件夹选择框，并通过 Agent 直接写入 `.icproj`；保存/另存为在 Agent 目录下生效，不再依赖浏览器文件系统 API。
 + [修复] 剪辑台「选择保存目录」在 HTTP 局域网等非安全上下文静默无反应；现在会提示需要 HTTPS/localhost 或改用系统保存框。
