@@ -5,7 +5,20 @@ description: Planned follow-up work
 
 # TODO
 
-- 剪辑台 P1：批注画图、上传小样回写 CGTW、粗剪导出；P2：音量/淡入淡出、撤销/重做、工程重命名/复制/删除。
+- 剪辑台后续：批注画图、上传小样回写 CGTW、缩略图/胶片条、播放缓存目录与容量设置、低码率代理、音频导入与音量淡入淡出、工程列表管理、粗剪导出增强。
+- 剪辑台 Editor MCP（未来规划）：
+  - 阶段 1：工程文件 MCP，直接读写 `.icproj`，提供读取工程/时间线、添加/移动/裁切/分割/删除片段、插入空隙、设置入出点、替换版本、导出 XML/视频等结构化工具；不开放任意 shell 或 ffmpeg 参数。
+  - 阶段 2：实时桥，MCP → Canvas Agent 指令队列 → 打开中的剪辑台执行；写操作需编辑器内确认或预览，可复用现有撤销/重做。
+  - 阶段 3：OTIO 导出/导入，和 Premiere、DaVinci Resolve、Resolve MCP 互通；参考 OpenTimelineIO 与开源 Resolve MCP 的工具设计。
+- 内网 ComfyUI（未来规划）：
+  - GPU 服务器 Docker 部署 ComfyUI，挂载模型/input/output，Nginx + Token 只在内网开放。
+  - Canvas Adapter 负责鉴权、工作流模板、参数白名单、任务队列、进度、输出下载并写回素材池；浏览器不直连 ComfyUI。
+  - 先接一个固定工作流（如视频放大），再接多工作流队列和剪辑台右键提交。
+- 字幕生成（未来规划）：
+  - 首选豆包流式语音识别 2.0：`volc.seedasr.sauc.duration` / `volc.seedasr.sauc.concurrent`，WebSocket 协议，`show_utterances=true` 获取分句 start/end 毫秒时间码；Agent 用 ffmpeg 提取音频并转 SRT。
+  - DeepSeek 仅用于标点、断句、翻译和术语修正，不能替代 ASR；豆包 TTS 用于配音，不用于识别。
+  - 阶段 1：SRT 生成、预览编辑、导出；阶段 2：S1 字幕轨和节目监视器叠加；阶段 3：字幕烧录、翻译、样式。
+  - 按媒体路径 + mtime + 模型/语言缓存识别结果，避免重复计费。
 - CGTW canvas follow-ups: add a one-click "put into current canvas" for task cards and note media (needs a small hook in the native canvas page), show task versions and the latest review media, and submit image sequences for fullres render boxes.
 - Add server-side persistence for generation history and finish media garbage collection for shared files.
 - Replace the Claude Code CLI adapter with a Claude Agent SDK adapter and improve the tool queue, following the [Local Agent Integration Plan](/docs/progress/local-agent-integration-plan).

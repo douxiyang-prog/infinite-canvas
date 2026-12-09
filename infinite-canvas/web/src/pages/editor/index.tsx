@@ -10,6 +10,7 @@ import { CgtwStatusTag } from "@/components/cgtw/cgtw-status-tag";
 import { cn } from "@/lib/utils";
 import { fetchCgtwFacets, fetchCgtwFiles, fetchCgtwProjects, fetchCgtwSession, cgtwFileUrl, type CgtwFileEntry, type CgtwTask } from "@/services/api/cgtw";
 import { canvasFileUrl } from "@/services/api/files";
+import { clearAgentMediaCache } from "@/services/api/media-cache";
 import { selectAgentProjectDirectory, writeAgentProjectFile } from "@/services/api/media-cache";
 import { uploadMediaFile } from "@/services/file-storage";
 import { useAgentStore } from "@/stores/use-agent-store";
@@ -94,6 +95,7 @@ export default function EditorPage() {
     const [projectFileName, setProjectFileName] = useState("");
     const [projectDirectoryName, setProjectDirectoryName] = useState("");
     const [projectDirectoryPath, setProjectDirectoryPath] = useState("");
+    const [clearingCache, setClearingCache] = useState(false);
     const [refreshPromptOpen, setRefreshPromptOpen] = useState(false);
     const [sessionSyncTick, setSessionSyncTick] = useState(0);
     const [sessionReady, setSessionReady] = useState(false);
@@ -951,6 +953,24 @@ export default function EditorPage() {
         }
     };
 
+    const clearLocalCache = async () => {
+        const confirmed = await ask(t("editor.attributes.clearCacheTitle"), t("editor.attributes.clearCacheContent"), t("editor.attributes.clearCache"));
+        if (!confirmed) return;
+        setClearingCache(true);
+        try {
+            const result = await clearAgentMediaCache();
+            if (result.failed) {
+                message.warning(t("editor.attributes.cacheClearPartial", { files: result.files, failed: result.failed }));
+            } else {
+                message.success(t("editor.attributes.cacheCleared", { files: result.files, size: formatBytes(result.bytes) }));
+            }
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : t("editor.attributes.cacheClearFailed"));
+        } finally {
+            setClearingCache(false);
+        }
+    };
+
     const openLocalProject = async () => {
         if (saveState === "unsaved") {
             const confirmed = await ask(t("editor.project.unsavedTitle"), t("editor.project.unsavedContent"), t("editor.project.discard"));
@@ -1757,9 +1777,13 @@ export default function EditorPage() {
                                     </div>
                                 </div>
                             ) : (
-                                <div className="space-y-2 text-xs text-stone-500">
+                                <div className="space-y-3 text-xs text-stone-500">
                                     <div className="font-medium text-stone-700 dark:text-stone-200">{t("editor.attributes.cacheTitle")}</div>
                                     <div className="leading-5">{t("editor.attributes.cacheHint")}</div>
+                                    <Button size="small" danger loading={clearingCache} onClick={() => void clearLocalCache()}>
+                                        {t("editor.attributes.clearCache")}
+                                    </Button>
+                                    <div className="text-[10px] leading-4 text-stone-400">{t("editor.attributes.clearCacheHint")}</div>
                                 </div>
                             )}
                         </div>

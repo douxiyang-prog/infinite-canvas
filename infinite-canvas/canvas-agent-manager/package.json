@@ -1,6 +1,6 @@
 {
   "name": "@basketikun/canvas-agent-manager",
-  "version": "0.3.5",
+  "version": "0.3.7",
   "private": true,
   "description": "酷鲸 AI 本机 Agent 管理器",
   "main": "dist/main.js",

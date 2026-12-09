@@ -99,3 +99,17 @@ export async function writeAgentProjectFile(directory: string, name: string, con
     if (!response.ok || !data?.ok) throw new Error(data?.error || "写入工程文件失败");
     return { path: data.path || "", name: data.name || name };
 }
+
+export async function clearAgentMediaCache() {
+    const { base, token } = agentConnection();
+    let response: Response;
+    try {
+        response = await fetch(`${base}/cache/clear`, { method: "POST", headers: { "x-canvas-agent-token": token } });
+    } catch {
+        throw new Error("无法连接本机 Canvas Agent，请确认 Canvas Agent Manager 正在运行");
+    }
+    const data = (await response.json().catch(() => null)) as { ok?: boolean; files?: number; bytes?: number; failed?: number; error?: string } | null;
+    if (response.status === 404) throw new Error("当前 Canvas Agent 不支持缓存清理，请升级 Canvas Agent Manager");
+    if (!response.ok || !data?.ok) throw new Error(data?.error || "清理缓存失败");
+    return { files: data.files || 0, bytes: data.bytes || 0, failed: data.failed || 0 };
+}

@@ -150,6 +150,28 @@ export function createMediaCacheRouter() {
         }
     });
 
+    router.post("/cache/clear", (_req: Request, res: Response) => {
+        let files = 0;
+        let bytes = 0;
+        let failed = 0;
+        for (const directory of [CACHE_DIR, path.join(CONFIG_DIR, "cgtw-cache")]) {
+            if (!fs.existsSync(directory)) continue;
+            for (const name of fs.readdirSync(directory)) {
+                const file = path.join(directory, name);
+                try {
+                    const stat = fs.statSync(file);
+                    if (!stat.isFile()) continue;
+                    fs.rmSync(file, { force: true });
+                    files += 1;
+                    bytes += stat.size;
+                } catch {
+                    failed += 1;
+                }
+            }
+        }
+        res.json({ ok: true, files, bytes, failed });
+    });
+
     router.post("/project/select-directory", async (_req: Request, res: Response) => {
         const script = [
             "Add-Type -AssemblyName System.Windows.Forms",
