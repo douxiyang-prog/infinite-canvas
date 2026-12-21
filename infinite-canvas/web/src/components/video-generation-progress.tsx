@@ -27,12 +27,13 @@ export function VideoGenerationProgress({ startedAt, expectedMs, progress, phase
         return () => window.clearInterval(timer);
     }, []);
 
-    const actualProgress = Number.isFinite(progress) ? clampPercent(progress!) : undefined;
+    // A literal 0 is the initial placeholder, not live progress; fall back to the time estimate so the node does not sit at 0%.
+    const actualProgress = Number.isFinite(progress) && progress! > 0 ? clampPercent(progress!) : undefined;
     const progressStartedAt = startedAt || mountedAt;
     const effectivePhase = phase ?? (actualProgress === undefined ? undefined : actualProgress < 15 ? "queued" : actualProgress >= 90 ? "finalizing" : "running");
     const percent = actualProgress ?? estimatedVideoProgress(progressStartedAt, expectedMs, effectivePhase, now);
     const elapsedMs = Math.max(0, now - progressStartedAt);
-    const stage = effectivePhase === "queued" ? "queued" : effectivePhase === "finalizing" ? "finalizing" : percent < 72 ? "rendering" : "composing";
+    const stage = effectivePhase === "queued" && percent <= 10 ? "queued" : effectivePhase === "finalizing" ? "finalizing" : percent < 72 ? "rendering" : "composing";
 
     return (
         <div className={cn("relative flex h-full w-full flex-col justify-center overflow-hidden p-5", className)} style={{ color: theme.node.activeStroke }}>

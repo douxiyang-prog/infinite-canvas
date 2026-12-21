@@ -164,12 +164,14 @@ const NODE_STATUS_ERROR = "error" as const;
 
 function applyGeneratedVideo(item: CanvasNodeData, video: UploadedFile, extra: CanvasNodeData["metadata"] = {}): CanvasNodeData {
     const videoSize = fitNodeSize(video.width || item.width, video.height || item.height, VIDEO_NODE_MAX_WIDTH, VIDEO_NODE_MAX_HEIGHT);
+    const startedAt = Number(item.metadata?.videoProgressStartedAt);
+    const videoElapsedMs = Number.isFinite(startedAt) && startedAt > 0 ? Math.max(0, Date.now() - startedAt) : undefined;
     return {
         ...item,
         width: videoSize.width,
         height: videoSize.height,
         position: { x: item.position.x + item.width / 2 - videoSize.width / 2, y: item.position.y + item.height / 2 - videoSize.height / 2 },
-        metadata: { ...item.metadata, ...videoMetadata(video), videoProgress: undefined, videoProgressPhase: undefined, videoProgressStartedAt: undefined, videoExpectedMs: undefined, ...extra },
+        metadata: { ...item.metadata, ...videoMetadata(video), videoElapsedMs, videoProgress: undefined, videoProgressPhase: undefined, videoProgressStartedAt: undefined, videoExpectedMs: undefined, ...extra },
     };
 }
 

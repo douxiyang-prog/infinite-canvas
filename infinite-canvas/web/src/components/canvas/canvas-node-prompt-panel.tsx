@@ -76,6 +76,13 @@ export function CanvasNodePromptPanel({
     const hasTextContent = node.type === CanvasNodeType.Text && Boolean(node.metadata?.content?.trim());
     const hasImageContent = node.type === CanvasNodeType.Image && Boolean(node.metadata?.content);
     const isEditingExistingContent = hasTextContent || hasImageContent;
+    const showLensCombo = mode === "image" || mode === "video";
+    const referenceVideoSeconds = mentionReferences.reduce((sum, reference) => {
+        if (reference.kind !== "video") return sum;
+        const node = nodes.find((item) => item.id === reference.nodeId);
+        const durationMs = Number(node?.metadata?.durationMs);
+        return sum + (Number.isFinite(durationMs) && durationMs > 0 ? durationMs / 1000 : 0);
+    }, 0);
     const [prompt, setPrompt] = useState(node.metadata?.composerContent ?? node.metadata?.prompt ?? "");
     const [expanded, setExpanded] = useState(false);
     const [promptFontSize, setPromptFontSize] = useState(readPromptFontSize);
@@ -124,7 +131,20 @@ export function CanvasNodePromptPanel({
                 connectedNodes={connectedNodes}
                 onDisconnect={onDisconnectReference}
                 onStartSelection={onStartReferenceSelection}
-                trailing={<PromptFontSizeControl value={promptFontSize} onChange={changePromptFontSize} theme={theme} />}
+                trailing={
+                    <div className="flex min-w-0 shrink-0 items-center gap-2">
+                        {showLensCombo ? (
+                            <CanvasLensComboPopover
+                                value={node.metadata?.lensCombo}
+                                compact
+                                placement="bottomRight"
+                                buttonClassName="inline-flex h-7 max-w-[104px] items-center gap-1 rounded-full border px-2 text-[11px] transition hover:bg-black/5 dark:hover:bg-white/10"
+                                onApply={(lensCombo, lensPrompt, lensPresetId) => onConfigChange(node.id, { lensCombo, lensPrompt, lensPresetId })}
+                            />
+                        ) : null}
+                        <PromptFontSizeControl value={promptFontSize} onChange={changePromptFontSize} theme={theme} />
+                    </div>
+                }
             />
             <CanvasPromptChipInput
                 ref={promptInputRef}
@@ -186,15 +206,6 @@ export function CanvasNodePromptPanel({
                     )}
                 </div>
                 <div className="ml-auto flex shrink-0 items-center gap-1">
-                    {mode === "image" || mode === "video" ? (
-                        <CanvasLensComboPopover
-                            value={node.metadata?.lensCombo}
-                            compact
-                            placement="topRight"
-                            buttonClassName="inline-flex h-10 max-w-[112px] items-center gap-1.5 rounded-full border px-3 text-xs transition hover:bg-black/5 dark:hover:bg-white/10"
-                            onApply={(lensCombo, lensPrompt, lensPresetId) => onConfigChange(node.id, { lensCombo, lensPrompt, lensPresetId })}
-                        />
-                    ) : null}
                     <VoiceInputButton
                         key={`${node.id}-inline`}
                         onText={(text) => promptInputRef.current?.insertText(text)}
@@ -230,6 +241,7 @@ export function CanvasNodePromptPanel({
                     mode={mode}
                     count={Number(config.count) || 1}
                     hasVideoReference={mentionReferences.some((reference) => reference.kind === "video")}
+                    referenceVideoSeconds={referenceVideoSeconds}
                     referenceImageCount={mentionReferences.filter((reference) => reference.kind === "image").length}
                 />
             </div>

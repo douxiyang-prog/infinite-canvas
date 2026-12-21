@@ -30,6 +30,8 @@ const VIDEO_DURATION_ANCHORS = [
 export type VideoBillingUsage = {
     seconds: number;
     duration: number;
+    input_seconds: number;
+    output_seconds: number;
     automatic: boolean;
     resolution: string;
     tokens: number;
@@ -38,14 +40,18 @@ export type VideoBillingUsage = {
     clips: number;
 };
 
-export function buildVideoBillingUsage(config: AiConfig, hasReferenceVideo: boolean): VideoBillingUsage {
+export function buildVideoBillingUsage(config: AiConfig, hasReferenceVideo: boolean, referenceVideoSeconds = 0): VideoBillingUsage {
     const model = modelOptionName(config.model || config.videoModel);
-    const resolution = `${parseVideoResolution(config.vquality)}p`;
-    const seconds = resolveVideoEstimateSeconds(config, model);
-    const [width, height] = SEEDANCE_RESOLUTION_PIXELS[resolution] || SEEDANCE_RESOLUTION_PIXELS["720p"];
+    const resolution = `${parseVideoResolution(config.vquality)}P`;
+    const outputSeconds = resolveVideoEstimateSeconds(config, model);
+    const inputSeconds = hasReferenceVideo ? Math.max(0, Number(referenceVideoSeconds) || 0) : 0;
+    const seconds = inputSeconds + outputSeconds;
+    const [width, height] = SEEDANCE_RESOLUTION_PIXELS[resolution.toLowerCase()] || SEEDANCE_RESOLUTION_PIXELS["720p"];
     return {
         seconds,
         duration: seconds,
+        input_seconds: inputSeconds,
+        output_seconds: outputSeconds,
         automatic: resolveVideoDurationMode(config) === "auto",
         resolution,
         tokens: Math.round((seconds * width * height * 24) / 1024),
@@ -69,8 +75,12 @@ export function estimateVideoGenerationMs(config: AiConfig): number {
 
 export function estimatedVideoProgress(startedAt: number | undefined, expectedMs: number | undefined, phase: "queued" | "running" | "finalizing" | undefined, now = Date.now()) {
     if (!startedAt || !expectedMs || expectedMs <= 0) return 0;
-    const ratio = Math.max(0, now - startedAt) / expectedMs;
-    if (phase === "queued") return Math.min(10, 5 + Math.floor(Math.max(0, now - startedAt) / 2000));
+    const elapsed = Math.max(0, now - startedAt);
+    const ratio = elapsed / expectedMs;
+    if (phase === "queued") {
+        if (elapsed <= 10000) return Math.min(10, 5 + Math.floor(elapsed / 2000));
+        return Math.min(92, Math.round(10 + (1 - Math.exp(-2.2 * ((elapsed - 10000) / expectedMs))) * 82));
+    }
     if (phase === "finalizing") return 95;
     return Math.min(92, Math.max(10, Math.round(10 + (1 - Math.exp(-2.2 * ratio)) * 82)));
 }

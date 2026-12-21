@@ -33,12 +33,13 @@ type GenerationCostRequest = {
     mode: CanvasGenerationMode;
     count: number;
     hasVideoReference?: boolean;
+    referenceVideoSeconds?: number;
     referenceImageCount?: number;
     layerDecomposition?: boolean;
     signal: AbortSignal;
 };
 
-export async function fetchGenerationCost({ config, mode, count, hasVideoReference = false, referenceImageCount = 0, layerDecomposition = false, signal }: GenerationCostRequest): Promise<GenerationCostEstimate | null> {
+export async function fetchGenerationCost({ config, mode, count, hasVideoReference = false, referenceVideoSeconds = 0, referenceImageCount = 0, layerDecomposition = false, signal }: GenerationCostRequest): Promise<GenerationCostEstimate | null> {
     const channelBaseUrl = config.baseUrl.trim();
     if (!channelBaseUrl || !config.apiKey.trim()) return null;
 
@@ -53,7 +54,7 @@ export async function fetchGenerationCost({ config, mode, count, hasVideoReferen
     if (!modelPricing) return null;
 
     const imageCount = Math.max(1, Math.floor(count));
-    const videoUsage = mode === "video" ? buildVideoBillingUsage(config, hasVideoReference) : undefined;
+    const videoUsage = mode === "video" ? buildVideoBillingUsage(config, hasVideoReference, referenceVideoSeconds) : undefined;
     const usage: Record<string, unknown> = videoUsage || imageBillingUsage(config, imageCount, referenceImageCount, layerDecomposition);
     const pluginPricing = pluginPricingEstimate(modelPricing, usage, videoUsage);
     const expressions = pricingExpressions(modelPricing);

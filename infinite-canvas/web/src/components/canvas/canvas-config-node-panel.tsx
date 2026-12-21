@@ -19,7 +19,7 @@ import type { CanvasGenerationMode, CanvasNodeData, CanvasNodeMetadata } from "@
 type CanvasConfigNodePanelProps = {
     node: CanvasNodeData;
     isRunning: boolean;
-    inputSummary: { textCount: number; imageCount: number; videoCount: number; audioCount: number };
+    inputSummary: { textCount: number; imageCount: number; videoCount: number; audioCount: number; videoSeconds?: number };
     smartSource?: { width?: number; height?: number } | null;
     onConfigChange: (nodeId: string, patch: Partial<CanvasNodeMetadata>) => void;
     onGenerate: (nodeId: string) => void;
@@ -140,7 +140,7 @@ export function CanvasConfigNodePanel({ node, isRunning, inputSummary, smartSour
             </div>
 
             <div className="mt-auto flex justify-end pt-2">
-                <NewApiGenerationCost config={config} mode={mode} count={Number(config.count) || 1} hasVideoReference={inputSummary.videoCount > 0} referenceImageCount={inputSummary.imageCount} />
+                <NewApiGenerationCost config={config} mode={mode} count={Number(config.count) || 1} hasVideoReference={inputSummary.videoCount > 0} referenceVideoSeconds={inputSummary.videoSeconds} referenceImageCount={inputSummary.imageCount} />
             </div>
             <div className="mt-1 flex items-center gap-2">
                 {mode === "image" || mode === "video" ? (

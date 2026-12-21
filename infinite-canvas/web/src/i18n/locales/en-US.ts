@@ -1443,6 +1443,8 @@ export default {
         live: "task progress",
         elapsed: "Waited {{time}}",
         expected: "Typical {{time}}",
+        generationTime: "Took {{time}}",
+        generationTimeLabel: "Generation time",
         stage: {
             queued: "Submitting video task",
             rendering: "Generating video frames",

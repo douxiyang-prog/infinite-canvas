@@ -1403,6 +1403,8 @@ export default {
         live: "任务进度",
         elapsed: "已等待 {{time}}",
         expected: "通常 {{time}}",
+        generationTime: "生成用时 {{time}}",
+        generationTimeLabel: "生成用时",
         stage: {
             queued: "正在提交视频任务",
             rendering: "正在生成画面",

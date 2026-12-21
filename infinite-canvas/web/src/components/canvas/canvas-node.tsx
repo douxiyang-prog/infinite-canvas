@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { ChevronRight, Copy, Download, Group, Image as ImageIcon, Music2, Puzzle, RefreshCw, Star, Trash2, Video } from "lucide-react";
 
 import { canvasThemes } from "@/lib/canvas-theme";
-import { formatBytes } from "@/lib/image-utils";
+import { formatBytes, formatDuration } from "@/lib/image-utils";
 import { pickImageSource } from "@/lib/image-thumbnail";
 import { previewUrlFor, subscribeImagePreviews, getImagePreviewRevision } from "@/services/image-storage";
 import { getNodeDefinition } from "@/lib/canvas/node-registry";
@@ -752,7 +752,26 @@ function VideoNodeContent({ node, theme }: NodeContentRendererProps) {
                 <span className="text-sm">{t("canvas.node.emptyVideo")}</span>
             </div>
         );
-    return <video src={node.metadata.content} controls className="h-full w-full rounded-[18px] bg-black object-contain" data-canvas-video={node.id} data-canvas-no-zoom />;
+    const durationMs = Number(node.metadata.durationMs);
+    const seconds = Number.isFinite(durationMs) && durationMs > 0 ? Math.round((durationMs / 1000) * 10) / 10 : undefined;
+    const durationLabel = seconds === undefined ? "" : seconds >= 60 ? formatDuration(durationMs) : t("common.durationSeconds", { seconds: Number.isInteger(seconds) ? String(seconds) : seconds.toFixed(1) });
+    const elapsedMs = Number(node.metadata.videoElapsedMs);
+    const elapsedLabel = Number.isFinite(elapsedMs) && elapsedMs > 0 ? t("videoProgress.generationTime", { time: formatDuration(elapsedMs) }) : "";
+    return (
+        <div className="relative h-full w-full">
+            <video src={node.metadata.content} controls className="h-full w-full rounded-[18px] bg-black object-contain" data-canvas-video={node.id} data-canvas-no-zoom />
+            {durationLabel ? (
+                <span className="pointer-events-none absolute right-2 top-2 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium leading-4 text-white backdrop-blur-sm" data-canvas-no-zoom>
+                    {durationLabel}
+                </span>
+            ) : null}
+            {elapsedLabel ? (
+                <span className="pointer-events-none absolute left-2 top-2 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium leading-4 text-white backdrop-blur-sm" data-canvas-no-zoom>
+                    {elapsedLabel}
+                </span>
+            ) : null}
+        </div>
+    );
 }
 
 function AudioNodeContent({ node, theme }: NodeContentRendererProps) {

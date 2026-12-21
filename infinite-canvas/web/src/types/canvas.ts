@@ -111,6 +111,7 @@ export type CanvasNodeMetadata = {
     videoProgressPhase?: "queued" | "running" | "finalizing";
     videoProgressStartedAt?: number;
     videoExpectedMs?: number;
+    videoElapsedMs?: number;
     groupId?: string;
     interactive?: boolean; // Plugin node interaction/move state; see CanvasNodeDefinition.interactionToggle.
 };
