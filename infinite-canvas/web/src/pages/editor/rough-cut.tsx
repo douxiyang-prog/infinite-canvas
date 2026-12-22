@@ -775,7 +775,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                 const videoOrigins = originList.filter((item) => item.track !== "A1");
                 if (container && videoOrigins.length === originList.length && videoOrigins.length) {
                     const rect = container.getBoundingClientRect();
-                    const targetRow = Math.max(0, Math.min(trackRows.length - 1, Math.floor((moveEvent.clientY - rect.top - 24) / 40)));
+                    const targetRow = Math.max(0, Math.min(trackRows.length - 1, Math.floor((moveEvent.clientY - rect.top - 24) / 52)));
                     const videoRows = trackRows.map((track, index) => (track === "A1" ? -1 : index)).filter((index) => index >= 0);
                     const minOriginRow = Math.min(...videoOrigins.map((item) => trackRows.indexOf(item.track)));
                     const maxOriginRow = Math.max(...videoOrigins.map((item) => trackRows.indexOf(item.track)));
@@ -852,8 +852,8 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
             }
             const startFrame = Math.max(0, Math.floor(Math.min(startX, endX) / pxRef.current));
             const endFrame = Math.max(0, Math.ceil(Math.max(startX, endX) / pxRef.current));
-            const minRow = Math.max(0, Math.floor(Math.min(startY, endY) / 40));
-            const maxRow = Math.min(trackRows.length - 1, Math.max(0, Math.floor(Math.max(startY, endY) / 40)));
+            const minRow = Math.max(0, Math.floor(Math.min(startY, endY) / 52));
+            const maxRow = Math.min(trackRows.length - 1, Math.max(0, Math.floor(Math.max(startY, endY) / 52)));
             const hit = clipsInRange(clipsRef.current, { startFrame, endFrame, minRow, maxRow }, trackRows);
             const ids = hit.map((clip) => clip.id);
             if (additive) {
@@ -1116,7 +1116,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                                 const hidden = hiddenTracks.has(track);
                                 const audio = track === "A1";
                                 return (
-                                    <div key={track} className={cn("relative h-10 border-b border-stone-200 dark:border-stone-800", hidden && "opacity-40")} style={gridStyle} onPointerDown={beginMarquee}>
+                                    <div key={track} className={cn("editor-timeline-lane", hidden && "opacity-40")} style={gridStyle} onPointerDown={beginMarquee}>
                                         {clips
                                             .filter((clip) => clip.track === track)
                                             .map((clip) => {

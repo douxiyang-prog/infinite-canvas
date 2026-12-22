@@ -19,6 +19,7 @@ import { useEditorSessionStore } from "@/stores/use-editor-session-store";
 import { useCgtwStore } from "@/stores/use-cgtw-store";
 
 import { RoughCut, type RoughCutHandle } from "./rough-cut";
+import { AttributesInspector } from "./attributes-inspector";
 import { buildFcpXml, parseFcpXml } from "./fcp-xml";
 import { openXmlFile, saveXmlFile } from "./fcp-io";
 import { chooseProjectDirectory, decodeProjectFile, encodeProjectFile, openProjectFile, PROJECT_FILE_EXTENSION, saveProjectFile, saveProjectToDirectory, type ProjectDirectoryHandle, type ProjectFileHandle } from "./project-file";
@@ -213,6 +214,7 @@ export default function EditorPage() {
         }
         return labels;
     }, [mediaGroups]);
+    const activeTimeline = timelines.find((timeline) => timeline.id === activeTimelineId) ?? timelines[0] ?? null;
 
     const resetFilters = () => {
         setFilters(DEFAULT_EDITOR_FILTERS);
@@ -1524,57 +1526,49 @@ export default function EditorPage() {
     };
 
     const header = (
-        <header className="editor-header flex shrink-0 flex-wrap items-center gap-3 border-b px-4 py-2">
-            <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                    <MonitorPlay className="size-4 shrink-0" />
-                    <h1 className="truncate text-sm font-semibold">{current ? `${current.eps} · ${current.shot}` : t("editor.title")}</h1>
-                    {current ? (
-                        <span
-                            className={cn(
-                                "shrink-0 rounded-full border px-1.5 py-0.5 text-[10px]",
-                                currentApproval === "approved"
-                                    ? "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300"
-                                    : "border-orange-300 bg-orange-50 text-orange-700 dark:border-orange-800 dark:bg-orange-950/30 dark:text-orange-300",
-                            )}
-                        >
-                            {currentApproval === "approved" ? t("editor.header.approved") : t("editor.header.pending")}
-                        </span>
-                    ) : null}
+        <header className="editor-header editor-project-header">
+            <div className="editor-project-identity">
+                <div className="editor-project-icon">
+                    <MonitorPlay className="size-4" />
                 </div>
-                <div className="truncate text-[11px] text-stone-500">{current?.title || t("editor.noVersion")}</div>
+                <div className="min-w-0">
+                    <div className="flex min-w-0 items-center gap-2">
+                        <h1 className="truncate text-sm font-semibold">{project?.title || t("editor.title")}</h1>
+                        <span className={cn("editor-save-state", `editor-save-state-${saveState}`)}>
+                            {saveState === "saved" ? t("editor.header.saved") : saveState === "unsaved" ? t("editor.header.unsaved") : saveState === "error" ? t("editor.header.saveFailed") : t("editor.header.local")}
+                        </span>
+                    </div>
+                    <div className="mt-0.5 flex min-w-0 items-center gap-2 text-[11px] text-[var(--editor-text-faint)]">
+                        <span className="truncate">{activeTimeline?.name || t("editor.local.newTimeline")}</span>
+                        {current ? (
+                            <>
+                                <span>·</span>
+                                <span className="truncate">
+                                    {current.eps} / {current.shot} / {current.title}
+                                </span>
+                            </>
+                        ) : null}
+                    </div>
+                </div>
+                {current ? (
+                    <span className={cn("editor-status-pill ml-1", currentApproval === "approved" ? "editor-status-pill-approved" : "editor-status-pill-pending")}>
+                        {currentApproval === "approved" ? t("editor.header.approved") : t("editor.header.pending")}
+                    </span>
+                ) : null}
             </div>
             <div className="ml-auto flex flex-wrap items-center gap-2">
-                <div className="flex overflow-hidden rounded-md border border-stone-200 text-xs dark:border-stone-800">
-                    <button
-                        type="button"
-                        className={cn("h-8 px-2.5", mode === "review" ? "bg-stone-100 font-medium text-stone-950 dark:bg-stone-800 dark:text-stone-100" : "text-stone-500 hover:bg-black/5 dark:hover:bg-white/10")}
-                        onClick={() => setMode("review")}
-                    >
+                <div className="editor-mode-switch">
+                    <button type="button" className={cn(mode === "review" && "is-active")} onClick={() => setMode("review")}>
                         {t("editor.modes.review")}
                     </button>
-                    <button
-                        type="button"
-                        className={cn("h-8 px-2.5", mode === "rough" ? "bg-stone-100 font-medium text-stone-950 dark:bg-stone-800 dark:text-stone-100" : "text-stone-500 hover:bg-black/5 dark:hover:bg-white/10")}
-                        onClick={() => setMode("rough")}
-                    >
+                    <button type="button" className={cn(mode === "rough" && "is-active")} onClick={() => setMode("rough")}>
                         {t("editor.modes.rough")}
                     </button>
                 </div>
-                <button
-                    type="button"
-                    className="inline-flex h-8 items-center gap-1 rounded-md border border-stone-200 px-3 text-xs text-stone-700 transition hover:bg-black/5 disabled:opacity-40 dark:border-stone-700 dark:text-stone-200 dark:hover:bg-white/10"
-                    disabled={!project}
-                    onClick={() => setExportOpen(true)}
-                >
+                <button type="button" className="editor-header-button editor-header-button-primary" disabled={!project} onClick={() => setExportOpen(true)}>
                     <Download className="size-3.5" /> {t("editor.exportVideo.button")}
                 </button>
-                <button
-                    type="button"
-                    className="inline-flex h-8 items-center rounded-md border border-stone-200 px-3 text-xs text-stone-700 transition hover:bg-black/5 disabled:opacity-40 dark:border-stone-700 dark:text-stone-200 dark:hover:bg-white/10"
-                    disabled={!current}
-                    onClick={() => setSubmitOpen(true)}
-                >
+                <button type="button" className="editor-header-button" disabled={!current} onClick={() => setSubmitOpen(true)}>
                     {t("editor.header.submit")}
                 </button>
                 {session.data?.loggedIn ? (
@@ -1993,7 +1987,7 @@ export default function EditorPage() {
 
                 {attributesOpen ? (
                     <aside className="editor-panel relative flex w-80 shrink-0 flex-col border-l">
-                        <div className="flex h-10 shrink-0 items-center gap-1 border-b border-stone-200 px-2 text-xs font-medium dark:border-stone-800">
+                        <div className="editor-inspector-tabs">
                             {(
                                 [
                                     ["attributes", t("editor.attributes.tabsAttributes")],
@@ -2001,12 +1995,7 @@ export default function EditorPage() {
                                     ["cache", t("editor.attributes.tabsCache")],
                                 ] as const
                             ).map(([tab, label]) => (
-                                <button
-                                    key={tab}
-                                    type="button"
-                                    className={cn("rounded px-2 py-1", rightTab === tab ? "bg-stone-100 text-stone-950 dark:bg-stone-800 dark:text-stone-100" : "text-stone-500 hover:bg-black/5 dark:hover:bg-white/10")}
-                                    onClick={() => setRightTab(tab)}
-                                >
+                                <button key={tab} type="button" className={cn("editor-inspector-tab", rightTab === tab && "is-active")} onClick={() => setRightTab(tab)}>
                                     {label}
                                 </button>
                             ))}
@@ -2018,86 +2007,19 @@ export default function EditorPage() {
                                 if (detailItem) void importShotVersion(detailItem, version, "pool");
                             }}
                         />
-                        <div className="min-h-0 flex-1 overflow-auto p-3">
+                        <div className="min-h-0 flex-1 overflow-auto">
                             {rightTab === "attributes" ? (
-                                detailItem ? (
-                                    <div className="space-y-3">
-                                        <div className="flex items-start gap-3">
-                                            <div className="grid h-16 w-24 shrink-0 place-items-center rounded border border-stone-200 bg-stone-100 text-stone-400 dark:border-stone-700 dark:bg-stone-900">
-                                                <MonitorPlay className="size-6" />
-                                            </div>
-                                            <div className="min-w-0">
-                                                <div className="truncate text-xs font-medium">{detailItem.title}</div>
-                                                <div className="mt-1 text-[10px] text-stone-400">
-                                                    {detailItem.eps} · {detailItem.shot}
-                                                </div>
-                                                <span
-                                                    className={cn(
-                                                        "mt-2 inline-block rounded-full border px-1.5 py-0.5 text-[10px]",
-                                                        detailApproval === "approved"
-                                                            ? "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-300"
-                                                            : "border-orange-300 bg-orange-50 text-orange-700 dark:border-orange-800 dark:bg-orange-950/30 dark:text-orange-300",
-                                                    )}
-                                                >
-                                                    {detailApproval === "approved" ? t("editor.header.approved") : t("editor.header.pending")}
-                                                </span>
-                                            </div>
-                                        </div>
-                                        <div className="space-y-2">
-                                            {[
-                                                [t("editor.attributes.episode"), detailItem.eps],
-                                                [t("editor.attributes.shot"), detailItem.shot],
-                                                [t("editor.attributes.version"), detailItem.version ? `v${detailItem.version}` : "—"],
-                                                [t("editor.attributes.file"), detailItem.name],
-                                                [t("editor.attributes.type"), detailItem.kind === "placeholder" ? "—" : detailItem.importKind === "video" ? t("editor.video") : t("editor.image")],
-                                                [t("editor.attributes.size"), detailItem.size ? formatBytes(detailItem.size) : "—"],
-                                                [
-                                                    t("editor.attributes.source"),
-                                                    detailItem.sourcePath && !detailItem.taskId ? t("editor.attributes.sourceXml") : detailItem.storageKey ? t("editor.attributes.sourceUpload") : t("editor.attributes.sourceCgtw"),
-                                                ],
-                                            ].map(([label, value]) => (
-                                                <div key={label} className="flex items-start justify-between gap-3 text-xs">
-                                                    <span className="shrink-0 text-stone-500">{label}</span>
-                                                    <span className="min-w-0 truncate text-right text-stone-700 dark:text-stone-200" title={value}>
-                                                        {value}
-                                                    </span>
-                                                </div>
-                                            ))}
-                                            {selectedClip ? (
-                                                <>
-                                                    <div className="flex items-start justify-between gap-3 text-xs">
-                                                        <span className="shrink-0 text-stone-500">{t("editor.attributes.track")}</span>
-                                                        <span className="text-stone-700 dark:text-stone-200">{selectedClip.track}</span>
-                                                    </div>
-                                                    <div className="flex items-start justify-between gap-3 text-xs">
-                                                        <span className="shrink-0 text-stone-500">{t("editor.attributes.position")}</span>
-                                                        <span className="font-mono text-stone-700 dark:text-stone-200">{formatTimecode(selectedClip.start / EDITOR_FPS)}</span>
-                                                    </div>
-                                                    <div className="flex items-start justify-between gap-3 text-xs">
-                                                        <span className="shrink-0 text-stone-500">{t("editor.attributes.duration")}</span>
-                                                        <span className="font-mono text-stone-700 dark:text-stone-200">{formatTimecode(selectedClip.duration / EDITOR_FPS)}</span>
-                                                    </div>
-                                                    <div className="flex items-start justify-between gap-3 text-xs">
-                                                        <span className="shrink-0 text-stone-500">{t("editor.attributes.inPoint")}</span>
-                                                        <span className="font-mono text-stone-700 dark:text-stone-200">{formatTimecode(selectedClip.inPoint / EDITOR_FPS)}</span>
-                                                    </div>
-                                                </>
-                                            ) : null}
-                                        </div>
-                                        <div className="space-y-2 border-t border-stone-200 pt-2 dark:border-stone-800">
-                                            <div className="flex items-center justify-between gap-3 text-xs text-stone-400">
-                                                <span>{t("editor.attributes.volume")}</span>
-                                                <span className="rounded bg-stone-100 px-1 text-[10px] dark:bg-stone-800">{t("editor.attributes.reserved")}</span>
-                                            </div>
-                                            <div className="flex items-center justify-between gap-3 text-xs text-stone-400">
-                                                <span>{t("editor.attributes.fade")}</span>
-                                                <span className="rounded bg-stone-100 px-1 text-[10px] dark:bg-stone-800">{t("editor.attributes.reserved")}</span>
-                                            </div>
-                                        </div>
-                                    </div>
-                                ) : (
-                                    <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("editor.attributes.empty")} />
-                                )
+                                <AttributesInspector
+                                    item={selectedClip ? detailItem : null}
+                                    clip={selectedClip}
+                                    project={{
+                                        title: project?.title || t("editor.project.untitled"),
+                                        fps: EDITOR_FPS,
+                                        tracks: ["V1", "V2", "V3", "A1"].map((id) => ({ id: id as TimelineTrack["id"], kind: id === "A1" ? "audio" : "video", visible: true })),
+                                    }}
+                                    timeline={activeTimeline}
+                                    approval={detailApproval}
+                                />
                             ) : rightTab === "notes" ? (
                                 <div className="space-y-2">
                                     <div className="text-[11px] text-stone-400">{current ? t("editor.noteAt", { title: current.title }) : t("editor.selectVersion")}</div>

@@ -6,6 +6,7 @@ import { clipColorClass } from "./clip-colors";
 import type { ReviewItem, TimelineClip } from "./types";
 
 const peakCache = new Map<string, number[]>();
+const filmstripCache = new Map<string, string>();
 
 type TimelineClipViewProps = {
     clip: TimelineClip;
@@ -67,7 +68,12 @@ export function TimelineClipView({ clip, item, selected, editable, pxPerFrame, a
             <span className="editor-timeline-clip-label">
                 {placeholder ? t("editor.rough.clipNotUploaded", { shot: item?.shot ?? "" }) : missing ? `${t("editor.rough.clipMissing")} · ${clip.label || clip.itemId}` : item?.title || clip.label || clip.itemId}
             </span>
-            {!audio && !placeholder && item?.url ? <Waveform url={item.url} /> : null}
+            {!audio && !placeholder && item?.url ? (
+                <>
+                    <Filmstrip url={item.url} mediaKind={item.importKind} />
+                    <Waveform url={item.url} />
+                </>
+            ) : null}
             {editable ? (
                 <>
                     <button
@@ -92,6 +98,58 @@ export function TimelineClipView({ clip, item, selected, editable, pxPerFrame, a
             ) : null}
         </div>
     );
+}
+
+function Filmstrip({ url, mediaKind }: { url: string; mediaKind: ReviewItem["importKind"] }) {
+    const [thumbnail, setThumbnail] = useState<string>(() => filmstripCache.get(url) ?? (mediaKind === "image" ? url : ""));
+
+    useEffect(() => {
+        if (mediaKind === "image" || filmstripCache.has(url)) {
+            setThumbnail(filmstripCache.get(url) ?? url);
+            return;
+        }
+
+        let cancelled = false;
+        const video = document.createElement("video");
+        const canvas = document.createElement("canvas");
+        video.preload = "metadata";
+        video.muted = true;
+        video.playsInline = true;
+        video.crossOrigin = "anonymous";
+        const cleanup = () => {
+            video.removeAttribute("src");
+            video.load();
+        };
+        const capture = () => {
+            try {
+                canvas.width = 192;
+                canvas.height = 108;
+                const context = canvas.getContext("2d");
+                if (!context) return;
+                context.drawImage(video, 0, 0, canvas.width, canvas.height);
+                const data = canvas.toDataURL("image/jpeg", 0.62);
+                filmstripCache.set(url, data);
+                if (!cancelled) setThumbnail(data);
+            } catch {
+                // A third-party media URL may block canvas reads; the clip keeps its type color.
+            } finally {
+                cleanup();
+            }
+        };
+        video.onloadedmetadata = () => {
+            video.currentTime = Math.min(Math.max(0.05, video.duration * 0.12), Math.max(0.05, video.duration - 0.05));
+        };
+        video.onseeked = capture;
+        video.onerror = cleanup;
+        video.src = url;
+        return () => {
+            cancelled = true;
+            cleanup();
+        };
+    }, [mediaKind, url]);
+
+    if (!thumbnail) return null;
+    return <div className="editor-clip-filmstrip" style={{ backgroundImage: `url("${thumbnail}")` }} />;
 }
 
 function Waveform({ url }: { url: string }) {
