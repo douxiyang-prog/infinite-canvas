@@ -25,6 +25,9 @@ export type ReviewItem = {
     sourcePath?: string;
     storageKey?: string;
     proxyStorageKey?: string;
+    hasAudio?: boolean;
+    audioChannels?: number;
+    audioSampleRate?: number;
     size?: number;
     mtime?: string;
 };
@@ -40,13 +43,18 @@ export type ReviewNote = {
 export type TimelineClip = {
     id: string;
     itemId: string;
-    track: "V1" | "V2" | "V3" | "A1";
+    track: "V1" | "V2" | "V3" | "A1" | "A2";
     start: number;
     duration: number;
     inPoint: number;
     color?: string;
     label?: string;
     sourcePath?: string;
+    speed?: number;
+    gainDb?: number;
+    fadeIn?: number;
+    fadeOut?: number;
+    linkId?: string;
 };
 
 export type TimelineSpec = {
@@ -58,10 +66,11 @@ export type TimelineSpec = {
 };
 
 export type TimelineTrack = {
-    id: "V1" | "V2" | "V3" | "A1";
+    id: "V1" | "V2" | "V3" | "A1" | "A2";
     kind: "video" | "audio";
     name?: string;
     visible: boolean;
+    locked?: boolean;
     groupId?: string;
 };
 

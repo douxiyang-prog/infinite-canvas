@@ -4,6 +4,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 
 import { CONFIG_DIR } from "../config.js";
@@ -58,6 +59,153 @@ function convertToMov(input: string, output: string) {
         child.once("close", (code) => {
             if (code === 0) resolve();
             else reject(new Error(`视频转换失败：${tail.trim().split("\n").slice(-3).join(" ") || `ffmpeg 退出码 ${code}`}`));
+        });
+    });
+}
+
+function probeMediaHasAudio(source?: string, url?: string) {
+    return new Promise<{ hasAudio: boolean; channels: number; sampleRate: number }>((resolve, reject) => {
+        const input = source || url;
+        if (!input) {
+            reject(new Error("缺少媒体地址"));
+            return;
+        }
+        const ffmpeg = findFfmpeg();
+        const ffprobe = path.basename(ffmpeg).toLowerCase() === "ffmpeg.exe" ? path.join(path.dirname(ffmpeg), "ffprobe.exe") : "ffprobe";
+        const child = spawn(ffprobe, ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=channels,sample_rate", "-of", "json", input], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+        let stdout = "";
+        let stderr = "";
+        const timer = setTimeout(() => {
+            child.kill();
+            reject(new Error("媒体探测超时"));
+        }, 30_000);
+        child.stdout.on("data", (chunk) => {
+            stdout += String(chunk);
+        });
+        child.stderr.on("data", (chunk) => {
+            stderr += String(chunk);
+        });
+        child.once("error", (error) => {
+            clearTimeout(timer);
+            reject(new Error(`无法启动 ffprobe：${error.message}`));
+        });
+        child.once("close", (code) => {
+            clearTimeout(timer);
+            if (code !== 0) {
+                reject(new Error(stderr.trim().split("\n").slice(-2).join(" ") || `ffprobe 退出码 ${code}`));
+                return;
+            }
+            try {
+                const parsed = JSON.parse(stdout) as { streams?: Array<{ channels?: number | string; sample_rate?: number | string }> };
+                const stream = parsed.streams?.[0];
+                resolve({ hasAudio: Boolean(stream), channels: Number(stream?.channels) || 0, sampleRate: Number(stream?.sample_rate) || 0 });
+            } catch {
+                reject(new Error("无法解析 ffprobe 音频信息"));
+            }
+        });
+    });
+}
+
+type WaveformData = { version: 1; peaksPerSecond: number; peaks: number[]; left: number[]; right: number[]; rms: number[] };
+
+function waveformCacheFile(key: string) {
+    const hash = createHash("sha256").update(key).digest("hex");
+    return path.join(CACHE_DIR, `waveform-${hash}.json`);
+}
+
+function readCachedWaveform(file: string) {
+    try {
+        const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as WaveformData;
+        if (parsed.version === 1 && parsed.peaksPerSecond > 0 && parsed.peaks.length && parsed.left.length === parsed.peaks.length && parsed.right.length === parsed.peaks.length && parsed.rms.length === parsed.peaks.length) return parsed;
+    } catch {
+        // Rebuild incomplete or outdated waveform caches.
+    }
+    return null;
+}
+
+function probeMediaWaveform(source?: string, url?: string, cacheKey = source || url || "") {
+    return new Promise<WaveformData>((resolve, reject) => {
+        const input = source || url;
+        if (!input) {
+            reject(new Error("缺少媒体地址"));
+            return;
+        }
+        ensureCacheDir();
+        const cacheFile = waveformCacheFile(cacheKey);
+        const cached = readCachedWaveform(cacheFile);
+        if (cached) {
+            resolve(cached);
+            return;
+        }
+        const peaksPerSecond = 200;
+        const sampleRate = 48000;
+        const framesPerBucket = sampleRate / peaksPerSecond;
+        const child = spawn(findFfmpeg(), ["-hide_banner", "-v", "error", "-i", input, "-map", "0:a:0", "-vn", "-ac", "2", "-ar", String(sampleRate), "-f", "s16le", "pipe:1"], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+        const result: WaveformData = { version: 1, peaksPerSecond, peaks: [], left: [], right: [], rms: [] };
+        let carry = Buffer.alloc(0);
+        let peak = 0;
+        let leftPeak = 0;
+        let rightPeak = 0;
+        let squares = 0;
+        let bucketFrames = 0;
+        let stderr = "";
+        const timer = setTimeout(() => {
+            child.kill();
+            reject(new Error("波形生成超时"));
+        }, 120_000);
+        child.stdout.on("data", (chunk: Buffer) => {
+            const data = carry.length ? Buffer.concat([carry, Buffer.from(chunk)]) : Buffer.from(chunk);
+            const complete = data.length - (data.length % 4);
+            carry = data.subarray(complete);
+            for (let offset = 0; offset < complete; offset += 4) {
+                const left = data.readInt16LE(offset) / 32768;
+                const right = data.readInt16LE(offset + 2) / 32768;
+                const loudest = Math.max(Math.abs(left), Math.abs(right));
+                peak = Math.max(peak, loudest);
+                leftPeak = Math.max(leftPeak, Math.abs(left));
+                rightPeak = Math.max(rightPeak, Math.abs(right));
+                squares += (left * left + right * right) / 2;
+                bucketFrames += 1;
+                if (bucketFrames >= framesPerBucket) {
+                    result.peaks.push(Number(peak.toFixed(5)));
+                    result.left.push(Number(leftPeak.toFixed(5)));
+                    result.right.push(Number(rightPeak.toFixed(5)));
+                    result.rms.push(Number(Math.sqrt(squares / Math.max(1, bucketFrames)).toFixed(5)));
+                    peak = 0;
+                    leftPeak = 0;
+                    rightPeak = 0;
+                    squares = 0;
+                    bucketFrames = 0;
+                }
+            }
+        });
+        child.stderr.on("data", (chunk) => {
+            stderr = (stderr + String(chunk)).slice(-1500);
+        });
+        child.once("error", (error) => {
+            clearTimeout(timer);
+            reject(new Error(`无法启动 ffmpeg：${error.message}`));
+        });
+        child.once("close", (code) => {
+            clearTimeout(timer);
+            if (code !== 0) {
+                reject(new Error(stderr.trim().split("\n").slice(-2).join(" ") || `ffmpeg 退出码 ${code}`));
+                return;
+            }
+            if (bucketFrames > 0) {
+                result.peaks.push(Number(peak.toFixed(5)));
+                result.left.push(Number(leftPeak.toFixed(5)));
+                result.right.push(Number(rightPeak.toFixed(5)));
+                result.rms.push(Number(Math.sqrt(squares / bucketFrames).toFixed(5)));
+            }
+            if (!result.peaks.length) {
+                reject(new Error("媒体不包含可读取的音频样本"));
+                return;
+            }
+            const temp = `${cacheFile}.${randomUUID()}.tmp`;
+            fs.writeFileSync(temp, JSON.stringify(result));
+            fs.renameSync(temp, cacheFile);
+            resolve(result);
         });
     });
 }
@@ -126,6 +274,40 @@ function exportArgs(files: string[], clips: ExportClip[], width: number, height:
 export function createMediaCacheRouter() {
     const router = Router();
 
+    router.post("/probe", async (req: Request, res: Response) => {
+        const body = req.body as { source?: string; url?: string };
+        const source = typeof body.source === "string" ? body.source.trim() : "";
+        const url = typeof body.url === "string" ? body.url.trim() : "";
+        const localSource = source && fs.existsSync(source) && fs.statSync(source).isFile() ? source : "";
+        if (!localSource && url && !/^https?:\/\//i.test(url)) {
+            return void res.status(422).json({ ok: false, error: "媒体地址必须是 HTTP/HTTPS URL" });
+        }
+        if (!localSource && !url) return void res.status(422).json({ ok: false, error: "媒体文件不存在且没有可用 URL" });
+        try {
+            const result = await probeMediaHasAudio(localSource || undefined, url || undefined);
+            res.json({ ok: true, ...result });
+        } catch (error) {
+            res.status(422).json({ ok: false, error: error instanceof Error ? error.message : "媒体探测失败" });
+        }
+    });
+
+    router.post("/waveform", async (req: Request, res: Response) => {
+        const body = req.body as { source?: string; url?: string; key?: string };
+        const source = typeof body.source === "string" ? body.source.trim() : "";
+        const url = typeof body.url === "string" ? body.url.trim() : "";
+        const localSource = source && fs.existsSync(source) && fs.statSync(source).isFile() ? source : "";
+        if (!localSource && url && !/^https?:\/\//i.test(url)) {
+            return void res.status(422).json({ ok: false, error: "媒体地址必须是 HTTP/HTTPS URL" });
+        }
+        if (!localSource && !url) return void res.status(422).json({ ok: false, error: "媒体文件不存在且没有可用 URL" });
+        try {
+            const waveform = await probeMediaWaveform(localSource || undefined, url || undefined, String(body.key || localSource || url));
+            res.json({ ok: true, waveform });
+        } catch (error) {
+            res.status(422).json({ ok: false, error: error instanceof Error ? error.message : "波形生成失败" });
+        }
+    });
+
     router.post("/convert-mov", async (req: Request, res: Response) => {
         cleanupCache();
         const id = randomUUID();
@@ -175,10 +357,25 @@ export function createMediaCacheRouter() {
     router.post("/project/select-directory", async (_req: Request, res: Response) => {
         const script = [
             "Add-Type -AssemblyName System.Windows.Forms",
+            "$owner = New-Object System.Windows.Forms.Form",
+            "$owner.TopMost = $true",
+            "$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual",
+            "$owner.Location = New-Object System.Drawing.Point(-32000, -32000)",
+            "$owner.ShowInTaskbar = $false",
+            "$owner.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedToolWindow",
+            "$owner.Width = 1",
+            "$owner.Height = 1",
+            "$owner.Opacity = 0",
+            "$owner.Show()",
+            "$owner.Activate()",
+            "$owner.TopMost = $false",
+            "$owner.TopMost = $true",
+            "[System.Windows.Forms.Application]::DoEvents()",
             "$dialog = New-Object System.Windows.Forms.FolderBrowserDialog",
             "$dialog.Description = '选择剪辑台工程保存目录'",
             "$dialog.ShowNewFolderButton = $true",
-            "if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($dialog.SelectedPath) }",
+            "if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($dialog.SelectedPath))) }",
+            "$owner.Close()",
         ].join("; ");
         await new Promise<void>((resolve, reject) => {
             const child = spawn("powershell.exe", ["-NoProfile", "-STA", "-WindowStyle", "Hidden", "-Command", script], { windowsHide: true });
@@ -196,16 +393,83 @@ export function createMediaCacheRouter() {
                     reject(new Error(error.trim() || "选择目录失败"));
                     return;
                 }
-                const selected = output.trim();
-                if (!selected) {
+                const encoded = output.trim();
+                if (!encoded) {
                     res.json({ ok: false, cancelled: true });
                     resolve();
+                    return;
+                }
+                let selected = "";
+                try {
+                    if (!/^[A-Za-z0-9+/]+=*$/.test(encoded)) throw new Error();
+                    selected = Buffer.from(encoded, "base64").toString("utf8");
+                } catch {
+                    reject(new Error("保存目录结果编码无效"));
                     return;
                 }
                 res.json({ ok: true, path: selected });
                 resolve();
             });
         }).catch((error) => res.status(422).json({ ok: false, error: error instanceof Error ? error.message : "选择目录失败" }));
+    });
+
+    router.post("/project/select-save-file", async (req: Request, res: Response) => {
+        const body = req.body as { name?: string };
+        const suggested = path.basename(String(body.name || "project.icproj")).replace(/[\\/:*?"<>|]/g, "_").replace(/'/g, "''");
+        const script = [
+            "Add-Type -AssemblyName System.Windows.Forms",
+            "$owner = New-Object System.Windows.Forms.Form",
+            "$owner.TopMost = $true",
+            "$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual",
+            "$owner.Location = New-Object System.Drawing.Point(-32000, -32000)",
+            "$owner.ShowInTaskbar = $false",
+            "$owner.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedToolWindow",
+            "$owner.Width = 1",
+            "$owner.Height = 1",
+            "$owner.Opacity = 0",
+            "$owner.Show()",
+            "$owner.Activate()",
+            "$owner.TopMost = $false",
+            "$owner.TopMost = $true",
+            "[System.Windows.Forms.Application]::DoEvents()",
+            "$dialog = New-Object System.Windows.Forms.SaveFileDialog",
+            `$dialog.FileName = '${suggested}'`,
+            `$dialog.InitialDirectory = [Environment]::GetFolderPath('MyDocuments')`,
+            "$dialog.Filter = 'Infinite Canvas Project (*.icproj)|*.icproj'",
+            "$dialog.DefaultExt = 'icproj'",
+            "$dialog.AddExtension = $true",
+            "if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($dialog.FileName))) }",
+            "$owner.Close()",
+        ].join("; ");
+        await new Promise<void>((resolve, reject) => {
+            const child = spawn("powershell.exe", ["-NoProfile", "-STA", "-WindowStyle", "Hidden", "-Command", script], { windowsHide: true });
+            let output = "";
+            let error = "";
+            child.stdout.on("data", (chunk) => {
+                output += String(chunk);
+            });
+            child.stderr.on("data", (chunk) => {
+                error += String(chunk);
+            });
+            child.once("error", () => reject(new Error("无法打开系统保存框")));
+            child.once("close", (code) => {
+                if (code !== 0 && !output.trim()) {
+                    reject(new Error(error.trim() || "选择保存文件失败"));
+                    return;
+                }
+                const encoded = output.trim();
+                if (!encoded) res.json({ ok: false, cancelled: true });
+                else {
+                    if (!/^[A-Za-z0-9+/]+=*$/.test(encoded)) {
+                        reject(new Error("保存文件结果编码无效"));
+                        return;
+                    }
+                    const selected = Buffer.from(encoded, "base64").toString("utf8");
+                    res.json({ ok: true, path: selected, name: path.basename(selected) });
+                }
+                resolve();
+            });
+        }).catch((error) => res.status(422).json({ ok: false, error: error instanceof Error ? error.message : "选择保存文件失败" }));
     });
 
     router.post("/project/write", async (req: Request, res: Response) => {

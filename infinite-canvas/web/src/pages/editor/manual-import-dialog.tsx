@@ -94,7 +94,9 @@ export function ManualImportDialog({
         const results = await mapLimit(entry.tasks, 4, async (task) => {
             try {
                 const list = await fetchCgtwFiles(db, task.id, "review");
-                return withCgtwFilePaths(list).filter((file) => !file.isDir && file.importKind).map((file) => ({ task, file }));
+                return withCgtwFilePaths(list)
+                    .filter((file) => !file.isDir && file.importKind)
+                    .map((file) => ({ task, file }));
             } catch {
                 return [];
             }
@@ -184,7 +186,8 @@ export function ManualImportDialog({
             const items: ReviewItem[] = [];
             for (const [index, file] of localFiles.entries()) {
                 const isVideo = file.type.startsWith("video/");
-                const uploaded = await uploadMediaFile(file, isVideo ? "video" : "image");
+                const isAudio = file.type.startsWith("audio/");
+                const uploaded = await uploadMediaFile(file, isVideo ? "video" : isAudio ? "audio" : "image");
                 const shot = file.name.replace(/\.[^.]+$/, "");
                 items.push({
                     id: `local|${uploaded.storageKey}`,
@@ -196,7 +199,7 @@ export function ManualImportDialog({
                     pipeline: "",
                     name: file.name,
                     version: null,
-                    importKind: isVideo ? "video" : "image",
+                    importKind: isVideo ? "video" : isAudio ? "audio" : "image",
                     title: `${shot} · ${file.name}`,
                     url: uploaded.url,
                     storageKey: uploaded.storageKey,
@@ -225,14 +228,23 @@ export function ManualImportDialog({
                     <button type="button" className="flex min-w-0 flex-1 items-center gap-1 text-left" onClick={() => toggleVersions(entry, false)}>
                         {expanded ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
                         <span className="shrink-0 font-medium">{entry.shot}</span>
-                        <span className="min-w-0 truncate text-[10px] text-stone-400">{entry.tasks.map((task) => task.pipeline).filter(Boolean).join(" / ")}</span>
+                        <span className="min-w-0 truncate text-[10px] text-stone-400">
+                            {entry.tasks
+                                .map((task) => task.pipeline)
+                                .filter(Boolean)
+                                .join(" / ")}
+                        </span>
                     </button>
-                    <span className="shrink-0 text-[10px] text-stone-400">{chosen.length}/{state?.files.length ?? 0}</span>
+                    <span className="shrink-0 text-[10px] text-stone-400">
+                        {chosen.length}/{state?.files.length ?? 0}
+                    </span>
                 </div>
                 {expanded ? (
                     <div className="space-y-0.5 pb-1 pl-8 pr-2">
                         {state?.loading ? (
-                            <div className="flex justify-center py-2"><Spin size="small" /></div>
+                            <div className="flex justify-center py-2">
+                                <Spin size="small" />
+                            </div>
                         ) : state?.files.length ? (
                             [...state.files]
                                 .sort((a, b) => (b.file.version ?? 0) - (a.file.version ?? 0))
@@ -241,8 +253,12 @@ export function ManualImportDialog({
                                     return (
                                         <label key={key} className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 text-[11px] hover:bg-black/5 dark:hover:bg-white/10">
                                             <Checkbox checked={selected.has(key)} onChange={(event) => toggleFile(entryFile, event.target.checked)} />
-                                            <span className="min-w-0 flex-1 truncate" title={entryFile.file.name}>{entryFile.file.name}</span>
-                                            <span className="shrink-0 text-stone-400">v{entryFile.file.version ?? "?"} · {formatBytes(entryFile.file.size)}</span>
+                                            <span className="min-w-0 flex-1 truncate" title={entryFile.file.name}>
+                                                {entryFile.file.name}
+                                            </span>
+                                            <span className="shrink-0 text-stone-400">
+                                                v{entryFile.file.version ?? "?"} · {formatBytes(entryFile.file.size)}
+                                            </span>
                                         </label>
                                     );
                                 })
@@ -266,13 +282,10 @@ export function ManualImportDialog({
                 <div className="flex items-center justify-between gap-3">
                     <span className="text-xs text-stone-500">{source === "cgtw" ? t("editor.manual.selected", { n: selected.size }) : t("editor.manual.fileCount", { n: localFiles.length })}</span>
                     <div className="flex gap-2">
-                        <Button onClick={onClose} disabled={busy}>{t("editor.submit.cancel")}</Button>
-                        <Button
-                            type="primary"
-                            loading={busy}
-                            disabled={!eps || (source === "cgtw" ? !selected.size : !localFiles.length)}
-                            onClick={() => (source === "cgtw" ? importCgtw() : void importLocal())}
-                        >
+                        <Button onClick={onClose} disabled={busy}>
+                            {t("editor.submit.cancel")}
+                        </Button>
+                        <Button type="primary" loading={busy} disabled={!eps || (source === "cgtw" ? !selected.size : !localFiles.length)} onClick={() => (source === "cgtw" ? importCgtw() : void importLocal())}>
                             {t("editor.manual.import")}
                         </Button>
                     </div>
@@ -305,7 +318,9 @@ export function ManualImportDialog({
                         <Input allowClear value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("editor.manual.searchShots")} />
                         <div className="h-[360px] overflow-auto rounded border border-stone-200 dark:border-stone-800">
                             {loadingShots ? (
-                                <div className="flex justify-center p-8"><Spin /></div>
+                                <div className="flex justify-center p-8">
+                                    <Spin />
+                                </div>
                             ) : !eps ? (
                                 <div className="p-8 text-center text-xs text-stone-400">{t("editor.manual.chooseEpisode")}</div>
                             ) : filteredShots.length ? (
@@ -323,7 +338,7 @@ export function ManualImportDialog({
                             <input
                                 type="file"
                                 multiple
-                                accept="video/*,image/*"
+                                accept="video/*,audio/*,image/*"
                                 className="hidden"
                                 onChange={(event) => {
                                     setLocalFiles((previous) => [...previous, ...Array.from(event.target.files ?? [])]);
@@ -337,7 +352,9 @@ export function ManualImportDialog({
                                     <div key={`${file.name}|${index}`} className="flex items-center gap-2 border-b border-stone-100 px-2 py-1.5 text-[11px] last:border-0 dark:border-stone-800/60">
                                         <span className="min-w-0 flex-1 truncate">{file.name}</span>
                                         <span className="shrink-0 text-stone-400">{formatBytes(file.size)}</span>
-                                        <button type="button" className="shrink-0 rounded px-1 text-stone-400 hover:bg-black/5 dark:hover:bg-white/10" onClick={() => setLocalFiles((previous) => previous.filter((_, itemIndex) => itemIndex !== index))}>×</button>
+                                        <button type="button" className="shrink-0 rounded px-1 text-stone-400 hover:bg-black/5 dark:hover:bg-white/10" onClick={() => setLocalFiles((previous) => previous.filter((_, itemIndex) => itemIndex !== index))}>
+                                            ×
+                                        </button>
                                     </div>
                                 ))
                             ) : (

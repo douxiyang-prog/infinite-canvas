@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
-import { Clapperboard, Film, Image, Music2 } from "lucide-react";
+import { InputNumber } from "antd";
+import { Clapperboard, Film, Image, Music2, RotateCcw } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { EDITOR_FPS, formatBytes, formatTimecode } from "./utils";
@@ -15,11 +16,13 @@ type AttributesInspectorProps = {
     };
     timeline?: EditorTimeline | null;
     approval: "pending" | "approved";
+    onUpdateClip?: (patch: Partial<Pick<TimelineClip, "speed" | "gainDb" | "fadeIn" | "fadeOut">>) => void;
+    onDetachAudio?: () => void;
 };
 
-export function AttributesInspector({ item, clip, project, timeline, approval }: AttributesInspectorProps) {
+export function AttributesInspector({ item, clip, project, timeline, approval, onUpdateClip, onDetachAudio }: AttributesInspectorProps) {
     const { t } = useTranslation();
-    const Icon = clip?.track === "A1" ? Music2 : item?.importKind === "image" ? Image : item ? Film : Clapperboard;
+    const Icon = clip?.track === "A1" || clip?.track === "A2" ? Music2 : item?.importKind === "image" ? Image : item ? Film : Clapperboard;
 
     if (!clip) {
         return (
@@ -52,7 +55,7 @@ export function AttributesInspector({ item, clip, project, timeline, approval }:
             <div className="editor-inspector-hero">
                 <div className="editor-inspector-media">{item.url && item.importKind === "image" ? <img src={item.url} alt={item.title} /> : <Icon className="size-6" />}</div>
                 <div className="min-w-0">
-                    <div className="editor-inspector-eyebrow">{t(clip.track === "A1" ? "editor.inspector.audioClip" : "editor.inspector.videoClip")}</div>
+                    <div className="editor-inspector-eyebrow">{t(clip.track === "A1" || clip.track === "A2" ? "editor.inspector.audioClip" : "editor.inspector.videoClip")}</div>
                     <div className="truncate text-sm font-semibold">{item.title}</div>
                     <div className="mt-1 truncate text-[11px] text-[var(--editor-text-faint)]">
                         {item.eps} · {item.shot}
@@ -76,20 +79,72 @@ export function AttributesInspector({ item, clip, project, timeline, approval }:
                 <InspectorRow label={t("editor.attributes.source")} value={item.sourcePath && !item.taskId ? t("editor.attributes.sourceXml") : item.storageKey ? t("editor.attributes.sourceUpload") : t("editor.attributes.sourceCgtw")} />
             </InspectorSection>
 
-            <InspectorSection title={t("editor.inspector.effects")}>
-                <InspectorRow label={t("editor.attributes.volume")} value={t("editor.attributes.reserved")} muted />
-                <InspectorRow label={t("editor.attributes.fade")} value={t("editor.attributes.reserved")} muted />
+            <InspectorSection title={t("editor.inspector.effects")} reset={t("editor.inspector.resetEffects")} onReset={() => onUpdateClip?.({ speed: 1, gainDb: 0, fadeIn: 0, fadeOut: 0 })}>
+                <InspectorNumber label={t("editor.inspector.speed")} value={clip.speed ?? 1} min={0.25} max={4} step={0.05} suffix="×" onChange={(value) => onUpdateClip?.({ speed: value })} />
+                <InspectorNumber label={t("editor.attributes.volume")} value={clip.gainDb ?? 0} min={-24} max={12} step={1} suffix="dB" onChange={(value) => onUpdateClip?.({ gainDb: value })} />
+                <InspectorNumber
+                    label={t("editor.inspector.fadeIn")}
+                    value={(clip.fadeIn ?? 0) / EDITOR_FPS}
+                    min={0}
+                    max={clip.duration / EDITOR_FPS}
+                    step={0.1}
+                    suffix="s"
+                    onChange={(value) => onUpdateClip?.({ fadeIn: Math.round(value * EDITOR_FPS) })}
+                />
+                <InspectorNumber
+                    label={t("editor.inspector.fadeOut")}
+                    value={(clip.fadeOut ?? 0) / EDITOR_FPS}
+                    min={0}
+                    max={clip.duration / EDITOR_FPS}
+                    step={0.1}
+                    suffix="s"
+                    onChange={(value) => onUpdateClip?.({ fadeOut: Math.round(value * EDITOR_FPS) })}
+                />
             </InspectorSection>
+            {clip.linkId ? (
+                <button type="button" className="editor-inspector-detach" onClick={onDetachAudio}>
+                    {t("editor.inspector.detachAudio")}
+                </button>
+            ) : null}
         </div>
     );
 }
 
-function InspectorSection({ title, children }: { title: string; children: React.ReactNode }) {
+function InspectorSection({ title, reset, onReset, children }: { title: string; reset?: string; onReset?: () => void; children: React.ReactNode }) {
     return (
         <section className="editor-inspector-section">
-            <div className="editor-inspector-section-title">{title}</div>
+            <div className="flex items-center justify-between">
+                <div className="editor-inspector-section-title">{title}</div>
+                {onReset ? (
+                    <button type="button" className="editor-inspector-reset" title={reset} onClick={onReset}>
+                        <RotateCcw className="size-3" />
+                    </button>
+                ) : null}
+            </div>
             <div className="space-y-2.5">{children}</div>
         </section>
+    );
+}
+
+function InspectorNumber({ label, value, min, max, step, suffix, onChange }: { label: string; value: number; min: number; max: number; step: number; suffix: string; onChange: (value: number) => void }) {
+    return (
+        <div className="editor-inspector-row items-center">
+            <span>{label}</span>
+            <InputNumber
+                className="editor-inspector-number"
+                size="small"
+                value={Number.isFinite(value) ? Number(value.toFixed(2)) : min}
+                min={min}
+                max={max}
+                step={step}
+                precision={2}
+                addonAfter={suffix}
+                onChange={(next) => {
+                    if (next === null || !Number.isFinite(Number(next))) return;
+                    onChange(Math.max(min, Math.min(max, Number(next))));
+                }}
+            />
+        </div>
     );
 }
 

@@ -38,7 +38,8 @@ description: 'Use after completing infinite-canvas program changes, or when aske
    - `infinite-canvas/web/dist/index.html` 及其引用的资源
    - 当前后端源码、SQL 和更新脚本。
 7. 核对本次修改确实进入源码和前端产物，核对 `.69` 包内两份 Dockerfile 的替换结果，计算两个包的 SHA256。检查文件内容而非仅依据文件名或时间。
-8. 报告生成路径、验证结果及“尚未上传或部署”，给出下面四条可直接复制的命令。命令中必须替换为本次真实生成的文件名与本地绝对路径，不留下占位符。
+8. 每次完成影响程序运行的修改后，报告生成路径、验证结果及“尚未上传或部署”，并**必须给出下面四条可直接复制的手动命令**。不得只给包名或让用户自行拼命令；命令中必须替换为本次真实生成的文件名与本地绝对路径，不留下占位符。
+9. 如果本次修改了 `infinite-canvas/canvas-agent` 或 `canvas-agent-manager`，额外生成新版 Canvas Agent Manager 安装包，复制到工作区根目录，并给出真实的本机 PowerShell 安装命令。必须明确说明这次是否需要重装 Agent；涉及新增 Agent HTTP/MCP 接口、schema 或运行时协议时，要求先安装后再验证对应功能。
 
 ## 手动操作命令模板
 
@@ -68,7 +69,14 @@ ssh -t -i "$env:USERPROFILE\.ssh\canvas-deploy" lynn@192.168.1.68 "cd /opt/infin
 ssh -t -i "$env:USERPROFILE\.ssh\canvas-deploy" lynn@192.168.1.69 "cd /opt/infinite-canvas-deploy && sudo bash update-canvas-from-tar.sh /tmp/<本次离线包文件名>"
 ```
 
+### 安装 Canvas Agent Manager（仅 Agent 代码有变化时）
+
+```powershell
+Start-Process "<本次 Agent Manager 安装包本地绝对路径>"
+```
+
 先上传成功再执行对应更新命令。`&&` 位于远端 Linux shell 的引号内，不是本机 PowerShell 运算符。提醒升级会重建并重启服务，分别确认最后输出“健康检查通过”和“更新完成”；本机构建和包校验通过不等于服务器已经升级成功。
+手动命令部分必须与本次实际交付物一一对应。只有文档或 Skill 本身修改时可不打包，不得用“下次记得”或仅提供安装说明替代真实命令。
 
 ## 已验证的具体命令实例
 

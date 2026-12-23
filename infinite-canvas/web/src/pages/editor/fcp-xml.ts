@@ -1,12 +1,6 @@
 import type { ReviewItem, TimelineClip } from "./types";
 
-const escapeXml = (value: string) =>
-    value
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&apos;");
+const escapeXml = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 
 function pathUrl(sourcePath: string) {
     let value = sourcePath.replace(/\\/g, "/");
@@ -37,14 +31,25 @@ export function buildFcpXml({ name, clips, items, fps }: { name: string; clips: 
         }
         const sourceDuration = Math.max(1, clip.inPoint + clip.duration);
         const fileXml = `<file id="${fileId}"><name>${escapeXml(fileName)}</name>${sourcePath ? `<pathurl>${escapeXml(pathUrl(sourcePath))}</pathurl>` : ""}${rateTag(fps)}<duration>${sourceDuration}</duration><media><video><samplecharacteristics><width>1920</width><height>1080</height><anamorphic>FALSE</anamorphic><pixelaspectratio>square</pixelaspectratio><fielddominance>none</fielddominance>${rateTag(fps)}</samplecharacteristics></video></media></file>`;
-        return `<clipitem id="clipitem-${clip.id}"><name>${escapeXml(item?.title || clip.label || fileName)}</name><enabled>TRUE</enabled><duration>${sourceDuration}</duration>${rateTag(fps)}<start>${clip.start}</start><end>${clip.start + clip.duration}</end><in>${clip.inPoint}</in><out>${sourceDuration}</out>${fileXml}${audio ? "<sourcetrack><mediatype>audio</mediatype><trackindex>1</trackindex></sourcetrack>" : ""}</clipitem>`;
+        return `<clipitem id="clipitem-${clip.id}"><name>${escapeXml(item?.title || clip.label || fileName)}</name><enabled>TRUE</enabled><duration>${sourceDuration}</duration>${rateTag(fps)}<start>${clip.start}</start><end>${clip.start + clip.duration}</end><in>${clip.inPoint}</in><out>${sourceDuration}</out>${clip.linkId ? `<infinite-canvas-link-id>${escapeXml(clip.linkId)}</infinite-canvas-link-id>` : ""}${fileXml}${audio ? "<sourcetrack><mediatype>audio</mediatype><trackindex>1</trackindex></sourcetrack>" : ""}</clipitem>`;
     };
 
     const videoTracks = (["V1", "V2", "V3"] as const).map(
-        (track) => `<track>${clips.filter((clip) => clip.track === track).sort((a, b) => a.start - b.start).map((clip) => clipXml(clip, false)).join("")}</track>`,
+        (track) =>
+            `<track>${clips
+                .filter((clip) => clip.track === track)
+                .sort((a, b) => a.start - b.start)
+                .map((clip) => clipXml(clip, false))
+                .join("")}</track>`,
     );
-    const audioClips = clips.filter((clip) => clip.track === "A1").sort((a, b) => a.start - b.start);
-    const audioTrack = audioClips.length ? `<track>${audioClips.map((clip) => clipXml(clip, true)).join("")}</track>` : "";
+    const audioTracks = (["A1", "A2"] as const).map(
+        (track) =>
+            `<track>${clips
+                .filter((clip) => clip.track === track)
+                .sort((a, b) => a.start - b.start)
+                .map((clip) => clipXml(clip, true))
+                .join("")}</track>`,
+    );
 
     return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE xmeml>
@@ -58,7 +63,7 @@ export function buildFcpXml({ name, clips, items, fps }: { name: string; clips: 
         <format><samplecharacteristics><width>1920</width><height>1080</height><anamorphic>FALSE</anamorphic><pixelaspectratio>square</pixelaspectratio><fielddominance>none</fielddominance>${rateTag(fps)}</samplecharacteristics></format>
         ${videoTracks.join("\n        ")}
       </video>
-      ${audioTrack ? `<audio><format><samplecharacteristics><depth>16</depth><samplerate>48000</samplerate></samplecharacteristics></format>${audioTrack}</audio>` : ""}
+      ${clips.some((clip) => clip.track === "A1" || clip.track === "A2") ? `<audio><format><samplecharacteristics><depth>16</depth><samplerate>48000</samplerate></samplecharacteristics></format>${audioTracks.join("")}</audio>` : ""}
     </media>
   </sequence>
 </xmeml>
@@ -66,10 +71,10 @@ export function buildFcpXml({ name, clips, items, fps }: { name: string; clips: 
 }
 
 export type ImportedFcpFile = { key: string; name: string; sourcePath: string; importKind: "video" | "image" | "audio" };
-export type ImportedFcpClip = { fileKey: string; track: "V1" | "V2" | "V3" | "A1"; start: number; duration: number; inPoint: number; label: string };
+export type ImportedFcpClip = { fileKey: string; track: "V1" | "V2" | "V3" | "A1" | "A2"; start: number; duration: number; inPoint: number; label: string; linkId?: string };
 export type ImportedFcpSequence = { name: string; clips: ImportedFcpClip[] };
 
-const directChild = (parent: Element | null, tag: string) => (parent ? Array.from(parent.children).find((child) => child.tagName.toLowerCase() === tag) ?? null : null);
+const directChild = (parent: Element | null, tag: string) => (parent ? (Array.from(parent.children).find((child) => child.tagName.toLowerCase() === tag) ?? null) : null);
 const directText = (parent: Element | null, tag: string) => directChild(parent, tag)?.textContent?.trim() || "";
 
 function pathFromFileUrl(value: string) {
@@ -104,7 +109,7 @@ export function parseFcpXml(xmlText: string, fps: number): { sequences: Imported
         const audio = directChild(media, "audio");
         const audioTracks = audio ? Array.from(audio.children).filter((child) => child.tagName.toLowerCase() === "track") : [];
 
-        const addTrack = (track: Element, trackName: "V1" | "V2" | "V3" | "A1", forceAudio: boolean) => {
+        const addTrack = (track: Element, trackName: "V1" | "V2" | "V3" | "A1" | "A2", forceAudio: boolean) => {
             for (const clip of Array.from(track.children).filter((child) => child.tagName.toLowerCase() === "clipitem")) {
                 const file = clip.getElementsByTagName("file")[0] ?? null;
                 const fileName = clip.getElementsByTagName("name")[0]?.textContent?.trim() || directText(file, "name") || "media";
@@ -113,11 +118,7 @@ export function parseFcpXml(xmlText: string, fps: number): { sequences: Imported
                 const sourcePath = pathFromFileUrl(pathUrlValue);
                 if (!files.has(key)) {
                     const extension = fileName.split(".").pop()?.toLowerCase() || "";
-                    const importKind = forceAudio || ["wav", "mp3", "aac", "m4a", "aif", "aiff", "flac"].includes(extension)
-                        ? "audio"
-                        : ["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"].includes(extension)
-                          ? "image"
-                          : "video";
+                    const importKind = forceAudio || ["wav", "mp3", "aac", "m4a", "aif", "aiff", "flac"].includes(extension) ? "audio" : ["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff"].includes(extension) ? "image" : "video";
                     files.set(key, { key, name: fileName, sourcePath, importKind });
                 }
                 const start = Math.max(0, Math.round(Number(directText(clip, "start")) * scale));
@@ -129,6 +130,7 @@ export function parseFcpXml(xmlText: string, fps: number): { sequences: Imported
                     duration: Math.max(1, end - start),
                     inPoint: Math.max(0, Math.round(Number(directText(clip, "in")) * scale)),
                     label: clip.getElementsByTagName("name")[0]?.textContent?.trim() || fileName,
+                    linkId: directText(clip, "infinite-canvas-link-id") || undefined,
                 });
             }
         };
@@ -137,7 +139,11 @@ export function parseFcpXml(xmlText: string, fps: number): { sequences: Imported
             if (index < 3) addTrack(track, (["V1", "V2", "V3"] as const)[index], false);
             else skipped += Array.from(track.children).filter((child) => child.tagName.toLowerCase() === "clipitem").length;
         });
-        audioTracks.forEach((track) => addTrack(track, "A1", true));
+        audioTracks.forEach((track, index) => {
+            if (index === 0) addTrack(track, "A1", true);
+            else if (index === 1) addTrack(track, "A2", true);
+            else skipped += Array.from(track.children).filter((child) => child.tagName.toLowerCase() === "clipitem").length;
+        });
 
         if (clips.length) {
             sequences.push({ name: directText(sequence, "name") || "XML Timeline", clips });

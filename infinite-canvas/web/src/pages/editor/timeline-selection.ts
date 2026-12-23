@@ -1,3 +1,4 @@
+import { clearOrphanedLinks } from "./linked-clips";
 import type { TimelineClip } from "./types";
 
 export type MarqueeRange = {
@@ -6,6 +7,10 @@ export type MarqueeRange = {
     minRow: number;
     maxRow: number;
 };
+
+export function isDragIntent(startX: number, startY: number, x: number, y: number, threshold = 3) {
+    return Math.abs(x - startX) >= threshold || Math.abs(y - startY) >= threshold;
+}
 
 export function clipsInRange(clips: TimelineClip[], range: MarqueeRange, trackRows: string[]) {
     return clips.filter((clip) => {
@@ -19,17 +24,22 @@ export function moveClipGroup(clips: TimelineClip[], origins: Map<string, Timeli
         const origin = origins.get(clip.id);
         if (!origin) return clip;
         let track = origin.track;
-        if (rowDelta && origin.track !== "A1") {
+        if (rowDelta) {
+            const audio = origin.track === "A1" || origin.track === "A2";
             const nextRow = Math.max(0, Math.min(trackRows.length - 1, trackRows.indexOf(origin.track) + rowDelta));
             const nextTrack = trackRows[nextRow];
-            if (nextTrack && nextTrack !== "A1") track = nextTrack as TimelineClip["track"];
+            if (nextTrack && (nextTrack === "A1" || nextTrack === "A2") === audio) track = nextTrack as TimelineClip["track"];
         }
         return { ...clip, start: origin.start + delta, track };
     });
 }
 
-export function shiftClipsAfter(clips: TimelineClip[], atFrame: number, delta: number) {
-    return clips.map((clip) => (clip.start >= atFrame ? { ...clip, start: clip.start + delta } : clip));
+export function shiftClipsAfter(clips: TimelineClip[], atFrame: number, delta: number, lockedTracks: Set<string> = new Set()) {
+    return clips.map((clip) => (clip.start >= atFrame && !lockedTracks.has(clip.track) ? { ...clip, start: clip.start + delta } : clip));
+}
+
+export function removeUnlockedClips(clips: TimelineClip[], clipIds: Set<string>, lockedTracks: Set<string>) {
+    return clearOrphanedLinks(clips.filter((clip) => !clipIds.has(clip.id) || lockedTracks.has(clip.track)));
 }
 
 export function clipsBefore(clips: TimelineClip[], frame: number) {

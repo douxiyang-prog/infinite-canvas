@@ -2,10 +2,13 @@ import { useEffect, useState, type PointerEvent as ReactPointerEvent } from "rea
 import { useTranslation } from "react-i18next";
 
 import { cn } from "@/lib/utils";
+import { fetchMediaWaveform } from "@/services/api/media-cache";
+import { EDITOR_FPS } from "./utils";
 import { clipColorClass } from "./clip-colors";
 import type { ReviewItem, TimelineClip } from "./types";
+import { waveformClipPath, type WaveformData } from "./waveform-render";
+import { deleteCachedWaveform, getCachedWaveform, setCachedWaveform } from "./waveform-cache";
 
-const peakCache = new Map<string, number[]>();
 const filmstripCache = new Map<string, string>();
 
 type TimelineClipViewProps = {
@@ -41,7 +44,12 @@ export function TimelineClipView({ clip, item, selected, editable, pxPerFrame, a
             style={{ left: clip.start * pxPerFrame, width: Math.max(2, clip.duration * pxPerFrame) }}
             onPointerDown={(event) => {
                 event.preventDefault();
-                onSelect(event.ctrlKey || event.metaKey || event.shiftKey);
+                const additive = event.ctrlKey || event.metaKey || event.shiftKey;
+                onSelect(additive);
+                if (additive) {
+                    event.stopPropagation();
+                    return;
+                }
                 if (!editable) {
                     event.stopPropagation();
                     onPick();
@@ -68,10 +76,10 @@ export function TimelineClipView({ clip, item, selected, editable, pxPerFrame, a
             <span className="editor-timeline-clip-label">
                 {placeholder ? t("editor.rough.clipNotUploaded", { shot: item?.shot ?? "" }) : missing ? `${t("editor.rough.clipMissing")} · ${clip.label || clip.itemId}` : item?.title || clip.label || clip.itemId}
             </span>
-            {!audio && !placeholder && item?.url ? (
+            {!placeholder && item?.url ? (
                 <>
-                    <Filmstrip url={item.url} mediaKind={item.importKind} />
-                    <Waveform url={item.url} />
+                    {!audio ? <Filmstrip url={item.url} mediaKind={item.importKind} /> : null}
+                    <Waveform url={item.url} sourcePath={item.sourcePath} cacheKey={item.storageKey || item.proxyStorageKey || item.id} clip={clip} />
                 </>
             ) : null}
             {editable ? (
@@ -152,12 +160,13 @@ function Filmstrip({ url, mediaKind }: { url: string; mediaKind: ReviewItem["imp
     return <div className="editor-clip-filmstrip" style={{ backgroundImage: `url("${thumbnail}")` }} />;
 }
 
-function Waveform({ url }: { url: string }) {
-    const [peaks, setPeaks] = useState<number[]>(() => peakCache.get(url) ?? []);
+function Waveform({ url, sourcePath, cacheKey, clip }: { url: string; sourcePath?: string; cacheKey: string; clip: TimelineClip }) {
+    const [waveform, setWaveform] = useState<WaveformData | null>(() => getCachedWaveform(cacheKey) ?? null);
 
     useEffect(() => {
-        if (peakCache.has(url)) {
-            setPeaks(peakCache.get(url) ?? []);
+        const cached = getCachedWaveform(cacheKey);
+        if (cached) {
+            setWaveform(cached);
             return;
         }
         let cancelled = false;
@@ -180,23 +189,37 @@ function Waveform({ url }: { url: string }) {
                     }
                     result.push(max);
                 }
-                peakCache.set(url, result);
-                if (!cancelled) setPeaks(result);
+                const browserWaveform: WaveformData = { version: 1, peaksPerSecond: result.length / Math.max(0.001, decoded.duration), peaks: result, left: result, right: result, rms: result };
+                setCachedWaveform(cacheKey, browserWaveform);
+                if (!cancelled) setWaveform(browserWaveform);
             } catch {
-                peakCache.set(url, []);
+                try {
+                    const result = await fetchMediaWaveform({ source: sourcePath, url, key: cacheKey });
+                    setCachedWaveform(cacheKey, result);
+                    if (!cancelled) setWaveform(result);
+                } catch {
+                    deleteCachedWaveform(cacheKey);
+                }
             }
         })();
         return () => {
             cancelled = true;
         };
-    }, [url]);
+    }, [cacheKey, sourcePath, url]);
 
-    if (!peaks.length) return null;
+    if (!waveform?.peaks.length) return null;
+    const path = waveformClipPath(waveform, {
+        sourceInSeconds: clip.inPoint / EDITOR_FPS,
+        durationSeconds: clip.duration / EDITOR_FPS,
+        speed: clip.speed ?? 1,
+        width: 280,
+        height: 40,
+        gainDb: clip.gainDb ?? 0,
+    });
+    if (!path) return null;
     return (
-        <svg className="editor-clip-waveform" viewBox="0 0 140 40" preserveAspectRatio="none">
-            {peaks.map((peak, index) => (
-                <rect key={index} x={index} y={20 - peak * 18} width={0.7} height={peak * 36} fill="currentColor" />
-            ))}
+        <svg className="editor-clip-waveform" viewBox="0 0 280 40" preserveAspectRatio="none" aria-hidden="true">
+            <path d={path} fill="currentColor" />
         </svg>
     );
 }

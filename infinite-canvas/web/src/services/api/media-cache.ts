@@ -1,4 +1,5 @@
 import { useAgentStore } from "@/stores/use-agent-store";
+import type { WaveformData } from "@/pages/editor/waveform-render";
 
 const params = (values: Record<string, string | number>) => new URLSearchParams(Object.entries(values).map(([key, value]) => [key, String(value)])).toString();
 
@@ -30,6 +31,40 @@ export function mediaCacheUrl(key: string) {
     return `${base}/cache/file?${params({ key, token })}`;
 }
 
+export async function probeMediaAudio(input: { source?: string; url?: string }) {
+    const { base, token } = agentConnection();
+    let response: Response;
+    try {
+        response = await fetch(`${base}/probe`, {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-canvas-agent-token": token },
+            body: JSON.stringify(input),
+        });
+    } catch {
+        throw new Error("无法连接本机 Canvas Agent，请确认 Canvas Agent Manager 正在运行");
+    }
+    const data = (await response.json().catch(() => null)) as { ok?: boolean; hasAudio?: boolean; channels?: number; sampleRate?: number; error?: string } | null;
+    if (!response.ok || !data?.ok) throw new Error(data?.error || "媒体探测失败");
+    return { hasAudio: Boolean(data.hasAudio), channels: Number(data.channels) || 0, sampleRate: Number(data.sampleRate) || 0 };
+}
+
+export async function fetchMediaWaveform(input: { source?: string; url?: string; key?: string }) {
+    const { base, token } = agentConnection();
+    let response: Response;
+    try {
+        response = await fetch(`${base}/waveform`, {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-canvas-agent-token": token },
+            body: JSON.stringify(input),
+        });
+    } catch {
+        throw new Error("无法连接本机 Canvas Agent，请确认 Canvas Agent Manager 正在运行");
+    }
+    const data = (await response.json().catch(() => null)) as { ok?: boolean; waveform?: WaveformData; error?: string } | null;
+    if (!response.ok || !data?.ok || !data.waveform) throw new Error(data?.error || "波形生成失败");
+    return data.waveform;
+}
+
 export type TimelineExportClip = {
     source?: string;
     url?: string;
@@ -39,15 +74,7 @@ export type TimelineExportClip = {
     sourceIn: number;
 };
 
-export async function exportTimelineVideo(input: {
-    clips: TimelineExportClip[];
-    width: number;
-    height: number;
-    fps: number;
-    duration: number;
-    format: "mp4" | "mov";
-    name: string;
-}) {
+export async function exportTimelineVideo(input: { clips: TimelineExportClip[]; width: number; height: number; fps: number; duration: number; format: "mp4" | "mov"; name: string }) {
     const { base, token } = agentConnection();
     let response: Response;
     try {
@@ -97,6 +124,27 @@ export async function writeAgentProjectFile(directory: string, name: string, con
     const data = (await response.json().catch(() => null)) as { ok?: boolean; path?: string; name?: string; error?: string } | null;
     if (response.status === 404) throw new Error("当前 Canvas Agent 不支持工程写入，请升级 Canvas Agent Manager");
     if (!response.ok || !data?.ok) throw new Error(data?.error || "写入工程文件失败");
+    return { path: data.path || "", name: data.name || name };
+}
+
+export async function selectAgentProjectSaveFile(name: string) {
+    const { base, token } = agentConnection();
+    let response: Response;
+    try {
+        response = await fetch(`${base}/project/select-save-file`, {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-canvas-agent-token": token },
+            body: JSON.stringify({ name }),
+        });
+    } catch {
+        throw new Error("无法连接本机 Canvas Agent，请确认 Canvas Agent Manager 正在运行");
+    }
+    const data = (await response.json().catch(() => null)) as { ok?: boolean; path?: string; name?: string; cancelled?: boolean; error?: string } | null;
+    if (response.status === 404) throw new Error("当前 Canvas Agent 不支持系统另存为对话框，请升级 Canvas Agent Manager");
+    if (!response.ok || !data?.ok) {
+        if (data?.cancelled) return null;
+        throw new Error(data?.error || "选择保存文件失败");
+    }
     return { path: data.path || "", name: data.name || name };
 }
 

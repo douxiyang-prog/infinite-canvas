@@ -12,7 +12,7 @@ import { fetchCgtwFacets, fetchCgtwFiles, fetchCgtwProjects, fetchCgtwSession, c
 import { canvasFileUrl } from "@/services/api/files";
 import { clearAgentMediaCache } from "@/services/api/media-cache";
 import { completeEditorAgentCommand, fetchEditorAgentCommands, heartbeatEditorAgent, registerEditorAgent, unregisterEditorAgent, updateEditorAgentState, type EditorAgentCommand } from "@/services/api/editor-agent";
-import { selectAgentProjectDirectory, writeAgentProjectFile } from "@/services/api/media-cache";
+import { selectAgentProjectDirectory, selectAgentProjectSaveFile, writeAgentProjectFile } from "@/services/api/media-cache";
 import { uploadMediaFile } from "@/services/file-storage";
 import { useAgentStore } from "@/stores/use-agent-store";
 import { useEditorSessionStore } from "@/stores/use-editor-session-store";
@@ -208,7 +208,7 @@ export default function EditorPage() {
     }, [items]);
 
     const trackLabels = useMemo(() => {
-        const labels: Partial<Record<"V1" | "V2" | "V3" | "A1", string>> = {};
+        const labels: Partial<Record<"V1" | "V2" | "V3" | "A1" | "A2", string>> = {};
         for (const group of mediaGroups) {
             if (group.track) labels[group.track] = group.name;
         }
@@ -583,7 +583,8 @@ export default function EditorPage() {
         setUploadingId(item.id);
         try {
             const isVideo = file.type.startsWith("video/");
-            const uploaded = await uploadMediaFile(file, isVideo ? "video" : "image");
+            const isAudio = file.type.startsWith("audio/");
+            const uploaded = await uploadMediaFile(file, isVideo ? "video" : isAudio ? "audio" : "image");
             setItems((previous) =>
                 previous.map((entry) =>
                     entry.id === item.id
@@ -591,7 +592,7 @@ export default function EditorPage() {
                               ...entry,
                               kind: "file",
                               name: file.name,
-                              importKind: isVideo ? "video" : "image",
+                              importKind: isVideo ? "video" : isAudio ? "audio" : "image",
                               url: uploaded.url,
                               storageKey: uploaded.storageKey,
                               size: uploaded.bytes,
@@ -796,6 +797,7 @@ export default function EditorPage() {
         window.setTimeout(() => {
             playerRef.current?.setState(session.clips, session.playhead);
             playerRef.current?.setHiddenTracks(session.hiddenTracks);
+            playerRef.current?.setLockedTracks(session.lockedTracks);
             window.setTimeout(() => {
                 hydratingRef.current = false;
                 restoringRef.current = false;
@@ -837,6 +839,7 @@ export default function EditorPage() {
             playerRef.current?.setInOut(activeTimeline?.inPoint ?? null, activeTimeline?.outPoint ?? null);
             if (value.tracks?.length) {
                 playerRef.current?.setHiddenTracks(value.tracks.filter((track) => !track.visible).map((track) => track.id));
+                playerRef.current?.setLockedTracks(value.tracks.filter((track) => track.locked).map((track) => track.id));
             }
             window.setTimeout(() => {
                 hydratingRef.current = false;
@@ -853,9 +856,10 @@ export default function EditorPage() {
         const clips = playerRef.current?.getClips() ?? [];
         const playhead = playerRef.current?.getPlayhead() ?? 0;
         const hidden = new Set(playerRef.current?.getHiddenTracks() ?? []);
-        const tracks: TimelineTrack[] = (["V3", "V2", "V1", "A1"] as const).map((id) => {
+        const locked = new Set(playerRef.current?.getLockedTracks() ?? []);
+        const tracks: TimelineTrack[] = (["V3", "V2", "V1", "A1", "A2"] as const).map((id) => {
             const group = mediaGroups.find((entry) => entry.track === id);
-            return { id, kind: id === "A1" ? "audio" : "video", visible: !hidden.has(id), name: group?.name, groupId: group?.id };
+            return { id, kind: id === "A1" || id === "A2" ? "audio" : "video", visible: !hidden.has(id), locked: locked.has(id), name: group?.name, groupId: group?.id };
         });
         const inOut = playerRef.current?.getInOut() ?? { in: null, out: null };
         const savedTimelines = timelines.map((timeline) => (timeline.id === activeTimelineId ? { ...timeline, clips, playhead, inPoint: inOut.in, outPoint: inOut.out } : timeline));
@@ -894,17 +898,28 @@ export default function EditorPage() {
             const directory = projectDirectoryRef.current;
             let savedHandle: ProjectFileHandle | null = null;
             let savedName = suggestedName;
-            if (projectDirectoryPath) {
-                const fileName = asNew ? `${payload.title.replace(/[\\/:*?"<>|]/g, "_")}_副本_${batchStamp()}_${String(Date.now()).slice(-4)}.icproj` : projectFileName?.toLowerCase().endsWith(".icproj") ? projectFileName : suggestedName;
+            if (projectDirectoryPath && !asNew) {
+                const fileName = projectFileName?.toLowerCase().endsWith(".icproj") ? projectFileName : suggestedName;
                 const written = await writeAgentProjectFile(projectDirectoryPath, fileName, content);
                 savedHandle = null;
                 savedName = written.name;
-            } else if (directory && (asNew || !projectFileHandleRef.current)) {
-                const fileName = asNew ? `${payload.title.replace(/[\\/:*?"<>|]/g, "_")}_副本_${batchStamp()}_${String(Date.now()).slice(-4)}.icproj` : suggestedName;
-                savedHandle = await saveProjectToDirectory(content, directory, fileName);
-                savedName = savedHandle.name || fileName;
+            } else if (directory && !asNew) {
+                savedHandle = await saveProjectToDirectory(content, directory, suggestedName);
+                savedName = savedHandle.name || suggestedName;
+            } else if (asNew && "showSaveFilePicker" in window && window.isSecureContext) {
+                const result = await saveProjectFile(content, suggestedName, null);
+                if (!result.saved) return false;
+                savedHandle = result.handle;
+                savedName = result.handle?.name || suggestedName;
+            } else if (asNew) {
+                const selected = await selectAgentProjectSaveFile(suggestedName);
+                if (!selected) return false;
+                const directory = selected.path.replace(/[\\/]+[^\\/]+$/, "");
+                const written = await writeAgentProjectFile(directory, selected.name, content);
+                savedHandle = null;
+                savedName = written.name;
             } else {
-                const result = await saveProjectFile(content, suggestedName, asNew ? null : projectFileHandleRef.current);
+                const result = await saveProjectFile(content, suggestedName, projectFileHandleRef.current);
                 if (!result.saved) return false;
                 savedHandle = result.handle;
                 savedName = result.handle?.name || suggestedName;
@@ -934,7 +949,7 @@ export default function EditorPage() {
                 if (!selectedPath) return;
                 projectDirectoryRef.current = null;
                 setProjectDirectoryPath(selectedPath);
-                setProjectDirectoryName(selectedPath);
+                setProjectDirectoryName(selectedPath.split(/[\\/]/).filter(Boolean).pop() || selectedPath);
                 useEditorSessionStore.getState().setSession({ projectDirectoryHandle: null, projectDirectoryPath: selectedPath });
                 message.success(t("editor.fileDialog.directorySelected", { name: selectedPath }));
                 return;
@@ -1025,6 +1040,7 @@ export default function EditorPage() {
             clips: player.getClips(),
             playhead: player.getPlayhead(),
             hiddenTracks: player.getHiddenTracks(),
+            lockedTracks: player.getLockedTracks(),
         });
     };
 
@@ -1183,14 +1199,16 @@ export default function EditorPage() {
                     {item.kind === "placeholder" ? `${t("editor.rough.notUploaded")} · ${item.shot}` : item.title}
                     {latestSet.has(item.id) ? <span className="ml-1 rounded bg-amber-500/15 px-1 text-[9px] text-amber-500">{t("editor.latest")}</span> : null}
                 </div>
-                <div className="text-[10px] text-stone-400">{item.kind === "placeholder" ? t("editor.emptyShot") : `${item.importKind === "video" ? t("editor.video") : t("editor.image")} · ${formatBytes(item.size)}`}</div>
+                <div className="text-[10px] text-stone-400">
+                    {item.kind === "placeholder" ? t("editor.emptyShot") : `${item.importKind === "video" ? t("editor.video") : item.importKind === "audio" ? t("editor.audio") : t("editor.image")} · ${formatBytes(item.size)}`}
+                </div>
             </button>
             {item.kind === "placeholder" ? (
                 <label className="shrink-0 cursor-pointer rounded px-1 py-0.5 text-stone-400 hover:bg-black/5 dark:hover:bg-white/10" title={t("editor.uploadTitle")}>
                     {uploadingId === item.id ? <Spin size="small" /> : <Upload className="size-3.5" />}
                     <input
                         type="file"
-                        accept="video/*,image/*"
+                        accept="video/*,audio/*,image/*"
                         className="hidden"
                         onChange={(event) => {
                             const file = event.target.files?.[0];
@@ -1285,6 +1303,7 @@ export default function EditorPage() {
                         duration: clip.duration,
                         inPoint: clip.inPoint,
                         label: clip.label,
+                        linkId: clip.linkId,
                     })),
                 });
             }
@@ -2015,10 +2034,18 @@ export default function EditorPage() {
                                     project={{
                                         title: project?.title || t("editor.project.untitled"),
                                         fps: EDITOR_FPS,
-                                        tracks: ["V1", "V2", "V3", "A1"].map((id) => ({ id: id as TimelineTrack["id"], kind: id === "A1" ? "audio" : "video", visible: true })),
+                                        tracks: ["V1", "V2", "V3", "A1", "A2"].map((id) => ({ id: id as TimelineTrack["id"], kind: id === "A1" || id === "A2" ? "audio" : "video", visible: true })),
                                     }}
                                     timeline={activeTimeline}
                                     approval={detailApproval}
+                                    onUpdateClip={(patch) => {
+                                        if (!selectedClip) return;
+                                        playerRef.current?.updateClip(selectedClip.id, patch);
+                                    }}
+                                    onDetachAudio={() => {
+                                        if (!selectedClip) return;
+                                        playerRef.current?.detachAudio(selectedClip.id);
+                                    }}
                                 />
                             ) : rightTab === "notes" ? (
                                 <div className="space-y-2">

@@ -36,6 +36,7 @@ type EditorSession = {
     clips: TimelineClip[];
     playhead: number;
     hiddenTracks: string[];
+    lockedTracks: string[];
     fileName: string;
     saveState: SaveState;
     timelineSpec: TimelineSpec | null;
@@ -67,6 +68,7 @@ const emptySession: EditorSession = {
     clips: [],
     playhead: 0,
     hiddenTracks: [],
+    lockedTracks: [],
     fileName: "",
     saveState: "idle",
     timelineSpec: null,
