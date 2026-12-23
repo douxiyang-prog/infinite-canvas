@@ -1289,7 +1289,7 @@ export default {
             out: "Out",
             format: "Format",
             resolution: "Resolution",
-            audioHint: "This version exports video only; audio mixing is not included yet.",
+            audioHint: "A1/A2 audio is exported with speed, gain, and fades. Hidden tracks and audio outside the range are excluded.",
             start: "Start export",
             preparing: "Preparing media…",
             exporting: "Compositing video, please wait…",

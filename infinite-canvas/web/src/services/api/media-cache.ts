@@ -68,10 +68,14 @@ export async function fetchMediaWaveform(input: { source?: string; url?: string;
 export type TimelineExportClip = {
     source?: string;
     url?: string;
-    type?: "video" | "image";
+    type?: "video" | "image" | "audio";
     timelineStart: number;
     duration: number;
     sourceIn: number;
+    speed?: number;
+    gainDb?: number;
+    fadeIn?: number;
+    fadeOut?: number;
 };
 
 export async function exportTimelineVideo(input: { clips: TimelineExportClip[]; width: number; height: number; fps: number; duration: number; format: "mp4" | "mov"; name: string }) {

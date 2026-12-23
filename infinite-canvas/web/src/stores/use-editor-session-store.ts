@@ -35,6 +35,7 @@ type EditorSession = {
     leftTab: "media" | "cgtw" | "local";
     clips: TimelineClip[];
     playhead: number;
+    fps: number;
     hiddenTracks: string[];
     lockedTracks: string[];
     fileName: string;
@@ -67,6 +68,7 @@ const emptySession: EditorSession = {
     leftTab: "cgtw",
     clips: [],
     playhead: 0,
+    fps: 25,
     hiddenTracks: [],
     lockedTracks: [],
     fileName: "",

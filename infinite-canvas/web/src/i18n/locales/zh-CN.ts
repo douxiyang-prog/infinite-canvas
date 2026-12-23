@@ -1249,7 +1249,7 @@ export default {
             out: "出点",
             format: "格式",
             resolution: "分辨率",
-            audioHint: "当前版本只输出视频画面，暂不包含音频混合。",
+            audioHint: "将导出 A1/A2 音轨，并应用速度、音量与淡入淡出；隐藏轨和范围外音频不会输出。",
             start: "开始输出",
             preparing: "正在准备媒体…",
             exporting: "正在合成视频，请稍候…",

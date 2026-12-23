@@ -3,7 +3,6 @@ import { useTranslation } from "react-i18next";
 
 import { cn } from "@/lib/utils";
 import { fetchMediaWaveform } from "@/services/api/media-cache";
-import { EDITOR_FPS } from "./utils";
 import { clipColorClass } from "./clip-colors";
 import type { ReviewItem, TimelineClip } from "./types";
 import { waveformClipPath, type WaveformData } from "./waveform-render";
@@ -17,15 +16,17 @@ type TimelineClipViewProps = {
     selected: boolean;
     editable: boolean;
     pxPerFrame: number;
+    fps: number;
     audio?: boolean;
     onSelect: (additive?: boolean) => void;
     onPick: () => void;
     onLoad: () => void;
     onReplace?: () => void;
     onDrag: (event: ReactPointerEvent, clip: TimelineClip, mode: "move" | "trim-l" | "trim-r") => void;
+    onFadeDrag?: (event: ReactPointerEvent, clip: TimelineClip, edge: "in" | "out") => void;
 };
 
-export function TimelineClipView({ clip, item, selected, editable, pxPerFrame, audio, onSelect, onPick, onLoad, onReplace, onDrag }: TimelineClipViewProps) {
+export function TimelineClipView({ clip, item, selected, editable, pxPerFrame, fps, audio, onSelect, onPick, onLoad, onReplace, onDrag, onFadeDrag }: TimelineClipViewProps) {
     const { t } = useTranslation();
     const placeholder = item?.kind === "placeholder";
     const missing = !item && !placeholder;
@@ -79,9 +80,10 @@ export function TimelineClipView({ clip, item, selected, editable, pxPerFrame, a
             {!placeholder && item?.url ? (
                 <>
                     {!audio ? <Filmstrip url={item.url} mediaKind={item.importKind} /> : null}
-                    <Waveform url={item.url} sourcePath={item.sourcePath} cacheKey={item.storageKey || item.proxyStorageKey || item.id} clip={clip} />
+                    <Waveform url={item.url} sourcePath={item.sourcePath} cacheKey={item.storageKey || item.proxyStorageKey || item.id} clip={clip} fps={fps} />
                 </>
             ) : null}
+            {audio ? <FadeOverlay clip={clip} pxPerFrame={pxPerFrame} selected={selected} editable={editable} onDrag={onFadeDrag} /> : null}
             {editable ? (
                 <>
                     <button
@@ -105,6 +107,44 @@ export function TimelineClipView({ clip, item, selected, editable, pxPerFrame, a
                 </>
             ) : null}
         </div>
+    );
+}
+
+function FadeOverlay({ clip, pxPerFrame, selected, editable, onDrag }: { clip: TimelineClip; pxPerFrame: number; selected: boolean; editable: boolean; onDrag?: (event: ReactPointerEvent, clip: TimelineClip, edge: "in" | "out") => void }) {
+    const width = Math.max(2, clip.duration * pxPerFrame);
+    const fadeIn = Math.min(width - 1, (clip.fadeIn ?? 0) * pxPerFrame);
+    const fadeOut = Math.min(width - 1, (clip.fadeOut ?? 0) * pxPerFrame);
+    const path = [fadeIn > 0 ? `M 0 40 L ${fadeIn} 0` : "", fadeOut > 0 ? `M ${width - fadeOut} 0 L ${width} 40` : ""].filter(Boolean).join(" ");
+    return (
+        <>
+            {fadeIn > 0 || fadeOut > 0 ? (
+                <svg className="editor-fade-lines" viewBox={`0 0 ${width} 40`} preserveAspectRatio="none">
+                    <path d={path} />
+                </svg>
+            ) : null}
+            {selected && editable ? (
+                <>
+                    <button
+                        type="button"
+                        className="editor-fade-handle editor-fade-handle-in"
+                        style={{ left: Math.max(4, fadeIn - 4) }}
+                        onPointerDown={(event) => {
+                            event.stopPropagation();
+                            onDrag?.(event, clip, "in");
+                        }}
+                    />
+                    <button
+                        type="button"
+                        className="editor-fade-handle editor-fade-handle-out"
+                        style={{ left: Math.max(4, width - fadeOut - 9) }}
+                        onPointerDown={(event) => {
+                            event.stopPropagation();
+                            onDrag?.(event, clip, "out");
+                        }}
+                    />
+                </>
+            ) : null}
+        </>
     );
 }
 
@@ -160,7 +200,7 @@ function Filmstrip({ url, mediaKind }: { url: string; mediaKind: ReviewItem["imp
     return <div className="editor-clip-filmstrip" style={{ backgroundImage: `url("${thumbnail}")` }} />;
 }
 
-function Waveform({ url, sourcePath, cacheKey, clip }: { url: string; sourcePath?: string; cacheKey: string; clip: TimelineClip }) {
+function Waveform({ url, sourcePath, cacheKey, clip, fps }: { url: string; sourcePath?: string; cacheKey: string; clip: TimelineClip; fps: number }) {
     const [waveform, setWaveform] = useState<WaveformData | null>(() => getCachedWaveform(cacheKey) ?? null);
 
     useEffect(() => {
@@ -209,8 +249,8 @@ function Waveform({ url, sourcePath, cacheKey, clip }: { url: string; sourcePath
 
     if (!waveform?.peaks.length) return null;
     const path = waveformClipPath(waveform, {
-        sourceInSeconds: clip.inPoint / EDITOR_FPS,
-        durationSeconds: clip.duration / EDITOR_FPS,
+        sourceInSeconds: clip.inPoint / fps,
+        durationSeconds: clip.duration / fps,
         speed: clip.speed ?? 1,
         width: 280,
         height: 40,

@@ -78,6 +78,7 @@ export default function EditorPage() {
     const [selectedClip, setSelectedClip] = useState<TimelineClip | null>(null);
     const [approvals, setApprovals] = useState<Record<string, "pending" | "approved">>({});
     const [project, setProject] = useState<ProjectMeta | null>(null);
+    const [editorFps, setEditorFps] = useState(EDITOR_FPS);
     const [saveState, setSaveState] = useState<"idle" | "saved" | "unsaved" | "error">("idle");
     const [timelineRevision, setTimelineRevision] = useState(0);
     const [timelines, setTimelines] = useState<EditorTimeline[]>([]);
@@ -789,6 +790,7 @@ export default function EditorPage() {
         projectFileHandleRef.current = session.projectFileHandle;
         projectDirectoryRef.current = session.projectDirectoryHandle;
         setProjectDirectoryPath(session.projectDirectoryPath || "");
+        setEditorFps(session.fps > 0 ? session.fps : EDITOR_FPS);
         setProjectDirectoryName(session.projectDirectoryPath || session.projectDirectoryHandle?.name || "");
         restoredSpecRef.current = session.timelineSpec ?? null;
         setTimelineSpec(null);
@@ -808,6 +810,7 @@ export default function EditorPage() {
     const applyLoadedProject = (value: TimelineProject) => {
         hydratingRef.current = true;
         restoringRef.current = true;
+        setEditorFps(value.fps > 0 ? value.fps : EDITOR_FPS);
         const meta: ProjectMeta = {
             id: value.id || nanoid(),
             title: value.title || t("editor.project.untitled"),
@@ -870,7 +873,7 @@ export default function EditorPage() {
             projectDb: meta.projectDb,
             projectCode: meta.projectCode,
             eps: meta.eps,
-            fps: EDITOR_FPS,
+            fps: editorFps,
             mediaGroups,
             tracks,
             clips,
@@ -1029,8 +1032,9 @@ export default function EditorPage() {
             saveState,
             timelineSpec: timelineSpec ?? restoredSpecRef.current,
             fileName: projectFileName,
+            fps: editorFps,
         });
-    }, [project, items, mediaGroups, timelines, activeTimelineId, notes, approvals, mode, currentId, filters, keyword, leftTab, saveState, timelineSpec, projectFileName, sessionSyncTick]);
+    }, [project, items, mediaGroups, timelines, activeTimelineId, notes, approvals, mode, currentId, filters, keyword, leftTab, saveState, timelineSpec, projectFileName, sessionSyncTick, editorFps]);
 
     const syncTimelineSession = () => {
         if (!sessionReadyRef.current || hydratingRef.current) return;
@@ -1041,6 +1045,7 @@ export default function EditorPage() {
             playhead: player.getPlayhead(),
             hiddenTracks: player.getHiddenTracks(),
             lockedTracks: player.getLockedTracks(),
+            fps: editorFps,
         });
     };
 
@@ -1231,7 +1236,7 @@ export default function EditorPage() {
             return;
         }
         const timelineName = timelines.find((timeline) => timeline.id === activeTimelineId)?.name || t("editor.project.untitled");
-        const xml = buildFcpXml({ name: timelineName, clips, items, fps: EDITOR_FPS });
+        const xml = buildFcpXml({ name: timelineName, clips, items, fps: editorFps });
         try {
             const saved = await saveXmlFile(xml, `${timelineName.replace(/[\\/:*?"<>|]/g, "_")}.xml`);
             if (!saved) return;
@@ -1255,7 +1260,7 @@ export default function EditorPage() {
         }
         if (!file) return;
         try {
-            const parsed = parseFcpXml(await file.text(), EDITOR_FPS);
+            const parsed = parseFcpXml(await file.text(), editorFps);
             if (!parsed.sequences.length) {
                 message.error(t("editor.local.xmlEmpty"));
                 return;
@@ -1344,18 +1349,19 @@ export default function EditorPage() {
             project: project?.title || null,
             timeline: timelines.find((timeline) => timeline.id === activeTimelineId)?.name || null,
             mode,
-            playhead: (player?.getPlayhead() ?? 0) / EDITOR_FPS,
-            inPoint: inOut.in === null ? null : inOut.in / EDITOR_FPS,
-            outPoint: inOut.out === null ? null : inOut.out / EDITOR_FPS,
+            fps: editorFps,
+            playhead: (player?.getPlayhead() ?? 0) / editorFps,
+            inPoint: inOut.in === null ? null : inOut.in / editorFps,
+            outPoint: inOut.out === null ? null : inOut.out / editorFps,
             clips: clips.map((clip) => ({
                 id: clip.id,
                 itemId: clip.itemId,
                 title: itemById.get(clip.itemId)?.title || clip.label || clip.itemId,
                 shot: itemById.get(clip.itemId)?.shot || "",
                 track: clip.track,
-                start: clip.start / EDITOR_FPS,
-                duration: clip.duration / EDITOR_FPS,
-                inPoint: clip.inPoint / EDITOR_FPS,
+                start: clip.start / editorFps,
+                duration: clip.duration / editorFps,
+                inPoint: clip.inPoint / editorFps,
             })),
             selection: player?.getSelection() ?? [],
             mediaPool: {
@@ -1382,10 +1388,10 @@ export default function EditorPage() {
         if (command.type === "seek") {
             const frame = Number(command.payload.frame);
             const seconds = Number(command.payload.seconds);
-            if (Number.isFinite(frame)) player.seekSeconds(frame / EDITOR_FPS);
+            if (Number.isFinite(frame)) player.seekSeconds(frame / editorFps);
             else if (Number.isFinite(seconds)) player.seekSeconds(seconds);
             else throw new Error("缺少 seconds 或 frame");
-            return { action: "seek", seconds: Number.isFinite(frame) ? frame / EDITOR_FPS : seconds };
+            return { action: "seek", seconds: Number.isFinite(frame) ? frame / editorFps : seconds };
         }
         if (command.type === "select") {
             const mode = String(command.payload.mode || "");
@@ -1449,10 +1455,10 @@ export default function EditorPage() {
             const inSeconds = Number(command.payload.in);
             const outSeconds = Number(command.payload.out);
             const current = player.getInOut();
-            const nextIn = Number.isFinite(inSeconds) ? Math.round(inSeconds * EDITOR_FPS) : current.in;
-            const nextOut = Number.isFinite(outSeconds) ? Math.round(outSeconds * EDITOR_FPS) : current.out;
+            const nextIn = Number.isFinite(inSeconds) ? Math.round(inSeconds * editorFps) : current.in;
+            const nextOut = Number.isFinite(outSeconds) ? Math.round(outSeconds * editorFps) : current.out;
             player.setInOut(nextIn, nextOut);
-            return { action: "set_in_out", in: nextIn === null ? null : nextIn / EDITOR_FPS, out: nextOut === null ? null : nextOut / EDITOR_FPS };
+            return { action: "set_in_out", in: nextIn === null ? null : nextIn / editorFps, out: nextOut === null ? null : nextOut / editorFps };
         }
         if (command.type === "clear_in_out") {
             player.setInOut(null, null);
@@ -1987,6 +1993,7 @@ export default function EditorPage() {
                     <RoughCut
                         ref={playerRef}
                         mode={mode}
+                        fps={editorFps}
                         items={items}
                         selectedItemId={currentId}
                         active
@@ -2033,11 +2040,17 @@ export default function EditorPage() {
                                     clip={selectedClip}
                                     project={{
                                         title: project?.title || t("editor.project.untitled"),
-                                        fps: EDITOR_FPS,
+                                        fps: editorFps,
                                         tracks: ["V1", "V2", "V3", "A1", "A2"].map((id) => ({ id: id as TimelineTrack["id"], kind: id === "A1" || id === "A2" ? "audio" : "video", visible: true })),
                                     }}
                                     timeline={activeTimeline}
                                     approval={detailApproval}
+                                    onFpsChange={(fps) => {
+                                        if (!Number.isFinite(fps) || fps <= 0 || fps === editorFps) return;
+                                        playerRef.current?.resampleFps(editorFps, fps);
+                                        setEditorFps(fps);
+                                        setSaveState("unsaved");
+                                    }}
                                     onUpdateClip={(patch) => {
                                         if (!selectedClip) return;
                                         playerRef.current?.updateClip(selectedClip.id, patch);
@@ -2147,6 +2160,7 @@ export default function EditorPage() {
             </Modal>
             <ExportVideoDialog
                 open={exportOpen}
+                fps={editorFps}
                 onClose={() => setExportOpen(false)}
                 clips={playerRef.current?.getClips() ?? []}
                 items={items}

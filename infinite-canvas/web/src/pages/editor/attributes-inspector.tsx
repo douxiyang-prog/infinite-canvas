@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { InputNumber } from "antd";
+import { InputNumber, Select } from "antd";
 import { Clapperboard, Film, Image, Music2, RotateCcw } from "lucide-react";
 
 import { cn } from "@/lib/utils";
@@ -18,9 +18,10 @@ type AttributesInspectorProps = {
     approval: "pending" | "approved";
     onUpdateClip?: (patch: Partial<Pick<TimelineClip, "speed" | "gainDb" | "fadeIn" | "fadeOut">>) => void;
     onDetachAudio?: () => void;
+    onFpsChange?: (fps: number) => void;
 };
 
-export function AttributesInspector({ item, clip, project, timeline, approval, onUpdateClip, onDetachAudio }: AttributesInspectorProps) {
+export function AttributesInspector({ item, clip, project, timeline, approval, onUpdateClip, onDetachAudio, onFpsChange }: AttributesInspectorProps) {
     const { t } = useTranslation();
     const Icon = clip?.track === "A1" || clip?.track === "A2" ? Music2 : item?.importKind === "image" ? Image : item ? Film : Clapperboard;
 
@@ -38,7 +39,10 @@ export function AttributesInspector({ item, clip, project, timeline, approval, o
                 </div>
                 <InspectorSection title={t("editor.inspector.sequenceSettings")}>
                     <InspectorRow label={t("editor.inspector.timeline")} value={timeline?.name || "—"} />
-                    <InspectorRow label={t("editor.inspector.frameRate")} value={`${project.fps || EDITOR_FPS} fps`} />
+                    <div className="editor-inspector-row items-center">
+                        <span>{t("editor.inspector.frameRate")}</span>
+                        <Select size="small" className="w-28" value={project.fps || EDITOR_FPS} options={[23.976, 24, 25, 29.97, 30, 50, 60].map((fps) => ({ value: fps, label: `${fps} fps` }))} onChange={onFpsChange} />
+                    </div>
                     <InspectorRow label={t("editor.inspector.trackCount")} value={String(project.tracks.length)} />
                     <InspectorRow label={t("editor.inspector.clipCount")} value={String(timeline?.clips.length ?? 0)} />
                     <InspectorRow label={t("editor.attributes.duration")} value={formatTimecode(Math.max(0, ...(timeline?.clips ?? []).map((entry) => entry.start + entry.duration)) / project.fps || 0)} />
@@ -66,9 +70,9 @@ export function AttributesInspector({ item, clip, project, timeline, approval, o
 
             <InspectorSection title={t("editor.inspector.timing")}>
                 <InspectorRow label={t("editor.attributes.track")} value={clip.track} />
-                <InspectorRow label={t("editor.attributes.position")} value={formatTimecode(clip.start / EDITOR_FPS)} mono />
-                <InspectorRow label={t("editor.attributes.duration")} value={formatTimecode(clip.duration / EDITOR_FPS)} mono />
-                <InspectorRow label={t("editor.attributes.inPoint")} value={formatTimecode(clip.inPoint / EDITOR_FPS)} mono />
+                <InspectorRow label={t("editor.attributes.position")} value={formatTimecode(clip.start / project.fps, project.fps)} mono />
+                <InspectorRow label={t("editor.attributes.duration")} value={formatTimecode(clip.duration / project.fps, project.fps)} mono />
+                <InspectorRow label={t("editor.attributes.inPoint")} value={formatTimecode(clip.inPoint / project.fps, project.fps)} mono />
             </InspectorSection>
 
             <InspectorSection title={t("editor.inspector.media")}>
@@ -84,21 +88,21 @@ export function AttributesInspector({ item, clip, project, timeline, approval, o
                 <InspectorNumber label={t("editor.attributes.volume")} value={clip.gainDb ?? 0} min={-24} max={12} step={1} suffix="dB" onChange={(value) => onUpdateClip?.({ gainDb: value })} />
                 <InspectorNumber
                     label={t("editor.inspector.fadeIn")}
-                    value={(clip.fadeIn ?? 0) / EDITOR_FPS}
+                    value={(clip.fadeIn ?? 0) / project.fps}
                     min={0}
-                    max={clip.duration / EDITOR_FPS}
+                    max={clip.duration / project.fps}
                     step={0.1}
                     suffix="s"
-                    onChange={(value) => onUpdateClip?.({ fadeIn: Math.round(value * EDITOR_FPS) })}
+                    onChange={(value) => onUpdateClip?.({ fadeIn: Math.round(value * project.fps) })}
                 />
                 <InspectorNumber
                     label={t("editor.inspector.fadeOut")}
-                    value={(clip.fadeOut ?? 0) / EDITOR_FPS}
+                    value={(clip.fadeOut ?? 0) / project.fps}
                     min={0}
-                    max={clip.duration / EDITOR_FPS}
+                    max={clip.duration / project.fps}
                     step={0.1}
                     suffix="s"
-                    onChange={(value) => onUpdateClip?.({ fadeOut: Math.round(value * EDITOR_FPS) })}
+                    onChange={(value) => onUpdateClip?.({ fadeOut: Math.round(value * project.fps) })}
                 />
             </InspectorSection>
             {clip.linkId ? (

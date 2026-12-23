@@ -8,7 +8,6 @@ import { exportTimelineVideo, mediaCacheUrl, type TimelineExportClip } from "@/s
 
 import { saveBlobFile } from "./project-file";
 import type { ReviewItem, TimelineClip } from "./types";
-import { EDITOR_FPS } from "./utils";
 
 const TRACK_ORDER: Record<string, number> = { V1: 0, V2: 1, V3: 2 };
 
@@ -19,6 +18,7 @@ export function ExportVideoDialog({
     items,
     hiddenTracks,
     title,
+    fps,
     inPoint,
     outPoint,
 }: {
@@ -28,6 +28,7 @@ export function ExportVideoDialog({
     items: ReviewItem[];
     hiddenTracks: string[];
     title: string;
+    fps: number;
     inPoint?: number | null;
     outPoint?: number | null;
 }) {
@@ -43,16 +44,16 @@ export function ExportVideoDialog({
     const [error, setError] = useState("");
 
     const totalFrames = useMemo(() => Math.max(1, ...clips.map((clip) => clip.start + clip.duration)), [clips]);
-    const totalSeconds = totalFrames / EDITOR_FPS;
+    const totalSeconds = totalFrames / fps;
 
     useEffect(() => {
         if (!open) return;
-        const hasRange = inPoint !== null && inPoint !== undefined || outPoint !== null && outPoint !== undefined;
+        const hasRange = (inPoint !== null && inPoint !== undefined) || (outPoint !== null && outPoint !== undefined);
         setScope(hasRange ? "range" : "all");
         setFormat("mp4");
         setResolution("1920x1080");
-        setStart(inPoint !== null && inPoint !== undefined ? inPoint / EDITOR_FPS : 0);
-        setEnd(outPoint !== null && outPoint !== undefined ? outPoint / EDITOR_FPS : Math.max(0.04, totalSeconds));
+        setStart(inPoint !== null && inPoint !== undefined ? inPoint / fps : 0);
+        setEnd(outPoint !== null && outPoint !== undefined ? outPoint / fps : Math.max(0.04, totalSeconds));
         setError("");
         setProgress("");
     }, [open, totalSeconds, inPoint, outPoint]);
@@ -70,14 +71,12 @@ export function ExportVideoDialog({
         setProgress(t("editor.exportVideo.preparing"));
         try {
             const itemById = new Map(items.map((item) => [item.id, item]));
-            const selected = clips
-                .filter((clip) => TRACK_ORDER[clip.track] !== undefined && !hiddenTracks.includes(clip.track))
-                .sort((a, b) => (TRACK_ORDER[a.track] ?? 0) - (TRACK_ORDER[b.track] ?? 0) || a.start - b.start);
+            const selected = clips.filter((clip) => !hiddenTracks.includes(clip.track)).sort((a, b) => (TRACK_ORDER[a.track] ?? 10) - (TRACK_ORDER[b.track] ?? 10) || a.start - b.start);
             const publicUrls = new Map<string, string>();
             const exportClips: TimelineExportClip[] = [];
             for (const clip of selected) {
-                const clipStart = clip.start / EDITOR_FPS;
-                const clipEnd = (clip.start + clip.duration) / EDITOR_FPS;
+                const clipStart = clip.start / fps;
+                const clipEnd = (clip.start + clip.duration) / fps;
                 const overlapStart = Math.max(clipStart, rangeStart);
                 const overlapEnd = Math.min(clipEnd, rangeEnd);
                 if (overlapEnd <= overlapStart) continue;
@@ -104,10 +103,14 @@ export function ExportVideoDialog({
                 exportClips.push({
                     source,
                     url,
-                    type: item.importKind === "image" ? "image" : "video",
+                    type: item.importKind === "audio" || clip.track === "A1" || clip.track === "A2" ? "audio" : item.importKind === "image" ? "image" : "video",
                     timelineStart: overlapStart - rangeStart,
                     duration: overlapEnd - overlapStart,
-                    sourceIn: clip.inPoint / EDITOR_FPS + (overlapStart - clipStart),
+                    sourceIn: clip.inPoint / fps + (overlapStart - clipStart) * (clip.speed ?? 1),
+                    speed: clip.speed ?? 1,
+                    gainDb: clip.gainDb ?? 0,
+                    fadeIn: Math.max(0, (clip.fadeIn ?? 0) / fps - (overlapStart - clipStart)),
+                    fadeOut: Math.max(0, (clip.fadeOut ?? 0) / fps - (clipEnd - overlapEnd)),
                 });
             }
             if (!exportClips.length) throw new Error(t("editor.exportVideo.noMedia"));
@@ -117,7 +120,7 @@ export function ExportVideoDialog({
                 clips: exportClips,
                 width,
                 height,
-                fps: EDITOR_FPS,
+                fps,
                 duration: rangeEnd - rangeStart,
                 format,
                 name: title,
@@ -154,9 +157,7 @@ export function ExportVideoDialog({
                         ]}
                         onChange={(value) => setScope(value as "all" | "range")}
                     />
-                    {scope === "range" && (inPoint === null || inPoint === undefined) && (outPoint === null || outPoint === undefined) ? (
-                        <div className="text-[11px] text-stone-400">{t("editor.exportVideo.noInOutHint")}</div>
-                    ) : null}
+                    {scope === "range" && (inPoint === null || inPoint === undefined) && (outPoint === null || outPoint === undefined) ? <div className="text-[11px] text-stone-400">{t("editor.exportVideo.noInOutHint")}</div> : null}
                     {scope === "range" ? (
                         <div className="grid grid-cols-2 gap-2">
                             <div>

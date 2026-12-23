@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { probeMediaAudio } from "@/services/api/media-cache";
 import { useThemeStore } from "@/stores/use-theme-store";
 
-import { EDITOR_FPS, formatTimecode, readMediaDuration } from "./utils";
+import { formatTimecode, readMediaDuration } from "./utils";
 import { clipPreviewVolume, clipSourceFrameAt } from "./clip-playback";
 import { availableAudioTrack, detachClipLink, linkedAudioClip, linkedClipIds } from "./linked-clips";
 import { getCachedWaveform } from "./waveform-cache";
@@ -51,6 +51,7 @@ export type RoughCutHandle = {
     getClips: () => TimelineClip[];
     getPlayhead: () => number;
     setState: (clips: TimelineClip[], playhead: number) => void;
+    resampleFps: (fromFps: number, toFps: number) => void;
     getHiddenTracks: () => string[];
     setHiddenTracks: (tracks: string[]) => void;
     getLockedTracks: () => string[];
@@ -80,6 +81,7 @@ type RoughCutProps = {
     selectedItemId: string;
     active: boolean;
     mode?: "review" | "rough";
+    fps: number;
     timelineSpec?: TimelineSpec | null;
     trackLabels?: Partial<Record<"V1" | "V2" | "V3" | "A1" | "A2", string>>;
     onSelectItem: (id: string) => void;
@@ -91,7 +93,7 @@ type RoughCutProps = {
 };
 
 export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function RoughCut(
-    { items, selectedItemId, active, mode = "rough", timelineSpec, trackLabels, onSelectItem, onActiveItemChange, onClipsChange, onRequestReplace, onSelectClip, onExportXml },
+    { items, selectedItemId, active, mode = "rough", fps = 25, timelineSpec, trackLabels, onSelectItem, onActiveItemChange, onClipsChange, onRequestReplace, onSelectClip, onExportXml },
     ref,
 ) {
     const { message } = App.useApp();
@@ -171,7 +173,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                 } else if (item.kind === "file" && item.importKind === "image") {
                     seconds = 5;
                 }
-                const duration = Math.max(1, Math.round(seconds * EDITOR_FPS));
+                const duration = Math.max(1, Math.round(seconds * fps));
                 const videoClip: TimelineClip = { id: nanoid(), itemId: shot.itemId, track: targetTrack, start, duration, inPoint: 0, label: item.title, sourcePath: item.sourcePath };
                 built.push(videoClip);
                 let hasAudio = false;
@@ -219,7 +221,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
     pxRef.current = pxPerFrame;
 
     const sourceItem = selectedItemId ? (itemById.get(selectedItemId) ?? null) : null;
-    const totalFrames = useMemo(() => Math.max(EDITOR_FPS * 10, ...clips.map((clip) => clip.start + clip.duration)), [clips]);
+    const totalFrames = useMemo(() => Math.max(fps * 10, ...clips.map((clip) => clip.start + clip.duration)), [clips, fps]);
     totalFramesRef.current = totalFrames;
     const shownVideoTracks = useMemo(() => (["V3", "V2", "V1"] as const).filter((track) => track === "V1" || extraTracks.has(track as "V2" | "V3") || clips.some((clip) => clip.track === track)), [extraTracks, clips]);
     const trackRows: ("V1" | "V2" | "V3" | "A1" | "A2")[] = [...shownVideoTracks, ...audioTrackOrder];
@@ -389,7 +391,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         const seek = () => {
             const clip = activeClip;
             if (!clip) return;
-            const target = clipSourceFrameAt(clip, playheadRef.current) / EDITOR_FPS;
+            const target = clipSourceFrameAt(clip, playheadRef.current) / fps;
             const clamped = Math.max(0, Math.min(target, video.duration || target));
             video.currentTime = clamped;
             video.playbackRate = clip.speed ?? 1;
@@ -427,7 +429,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                 return;
             }
             const seek = () => {
-                const target = clipSourceFrameAt(clip, playheadRef.current) / EDITOR_FPS;
+                const target = clipSourceFrameAt(clip, playheadRef.current) / fps;
                 audio.currentTime = Math.max(0, Math.min(target, audio.duration || target));
                 audio.playbackRate = clip.speed ?? 1;
                 audio.volume = clipPreviewVolume(clip, playheadRef.current);
@@ -485,7 +487,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                 if (audio.paused && audio.readyState >= 2) void audio.play().catch(() => {});
             });
             if (clip && video && video.readyState >= 2 && !video.paused) {
-                next = clip.start + (video.currentTime * EDITOR_FPS - clip.inPoint) / (clip.speed ?? 1);
+                next = clip.start + (video.currentTime * fps - clip.inPoint) / (clip.speed ?? 1);
                 video.volume = linkedAudioClip(clipsRef.current, clip.id) ? 0 : clipPreviewVolume(clip, next);
                 if (next >= clip.start + clip.duration) {
                     const following = clipsRef.current.filter((item) => visibleVideoTracks.includes(item.track as "V1" | "V2" | "V3") && item.start >= clip.start + clip.duration).sort((a, b) => a.start - b.start)[0];
@@ -499,7 +501,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                     return;
                 }
             } else {
-                next += ((now - last) / 1000) * EDITOR_FPS;
+                next += ((now - last) / 1000) * fps;
             }
             last = now;
             if (next >= totalFramesRef.current) {
@@ -600,7 +602,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         const video = programVideo.current;
         const item = clip ? itemById.get(clip.itemId) : null;
         if (clip && video && item?.importKind === "video" && item.url && video.getAttribute("src") === item.url) {
-            const target = clipSourceFrameAt(clip, next) / EDITOR_FPS;
+            const target = clipSourceFrameAt(clip, next) / fps;
             scheduleVideoSeek(Math.max(0, Math.min(target, video.duration || target)));
         }
         audioTrackOrder.forEach((track, index) => {
@@ -608,7 +610,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
             const audioClip = hiddenTracksRef.current.has(track) ? null : clipsRef.current.find((entry) => entry.track === track && entry.start <= next && next < entry.start + entry.duration);
             const audioItem = audioClip ? (itemById.get(audioClip.itemId) ?? null) : null;
             if (audioClip && audio && audioItem?.url && audio.getAttribute("src") === audioItem.url) {
-                const target = clipSourceFrameAt(audioClip, next) / EDITOR_FPS;
+                const target = clipSourceFrameAt(audioClip, next) / fps;
                 audio.currentTime = Math.max(0, Math.min(target, audio.duration || target));
                 audio.volume = clipPreviewVolume(audioClip, next);
             }
@@ -618,8 +620,8 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
     useImperativeHandle(
         ref,
         () => ({
-            seekSeconds: (seconds: number) => seek(seconds * EDITOR_FPS),
-            getTime: () => playheadRef.current / EDITOR_FPS,
+            seekSeconds: (seconds: number) => seek(seconds * fps),
+            getTime: () => playheadRef.current / fps,
             getClips: () => clipsRef.current,
             getPlayhead: () => playheadRef.current,
             setState: (nextClips: TimelineClip[], nextPlayhead: number) => {
@@ -635,6 +637,23 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                 clearSelection();
                 setPlayhead(nextPlayhead);
                 setPlaying(false);
+            },
+            resampleFps: (fromFps: number, toFps: number) => {
+                if (fromFps <= 0 || toFps <= 0 || fromFps === toFps) return;
+                const ratio = toFps / fromFps;
+                commitClips((previous) =>
+                    previous.map((clip) => ({
+                        ...clip,
+                        start: Math.round(clip.start * ratio),
+                        duration: Math.max(1, Math.round(clip.duration * ratio)),
+                        inPoint: Math.round(clip.inPoint * ratio),
+                        fadeIn: clip.fadeIn === undefined ? undefined : Math.round(clip.fadeIn * ratio),
+                        fadeOut: clip.fadeOut === undefined ? undefined : Math.round(clip.fadeOut * ratio),
+                    })),
+                );
+                setPlayhead((value) => Math.round(value * ratio));
+                setInFrame((value) => (value === null ? null : Math.round(value * ratio)));
+                setOutFrame((value) => (value === null ? null : Math.round(value * ratio)));
             },
             getHiddenTracks: () => [...hiddenTracksRef.current],
             setHiddenTracks: (tracks: string[]) => setHiddenTracks(new Set(tracks)),
@@ -692,7 +711,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                 return true;
             },
         }),
-        [inFrame, outFrame, selectedClipIds, primaryClipId, itemById],
+        [inFrame, outFrame, selectedClipIds, primaryClipId, itemById, fps],
     );
 
     const step = (delta: number) => {
@@ -729,7 +748,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         }
         const kind = sourceItem.importKind === "audio" ? "audio" : sourceItem.importKind === "image" ? null : "video";
         const seconds = kind ? await readMediaDuration(sourceItem.url, kind) : 5;
-        const frames = Math.max(1, Math.round(seconds * EDITOR_FPS));
+        const frames = Math.max(1, Math.round(seconds * fps));
         const track = resolveInsertTrack(sourceItem.importKind);
         if (sourceItem.importKind === "audio" && !isAudioTrack(track)) {
             message.warning(t("editor.rough.audioTrackRequired"));
@@ -872,7 +891,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
     };
 
     const insertGapBySeconds = (seconds: number) => {
-        const frames = Math.max(1, Math.round(seconds * EDITOR_FPS));
+        const frames = Math.max(1, Math.round(seconds * fps));
         const at = Math.round(playheadRef.current);
         const shifted = clipsRef.current.filter((clip) => clip.start >= at && !lockedTracks.has(clip.track)).length;
         commitClips((previous) => shiftClipsAfter(previous, at, frames, lockedTracks));
@@ -899,7 +918,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
     const selectClips = (ids: string[], additive = false) => applySelection(ids, additive);
 
     const selectClipsAt = (seconds: number, track?: string, additive = false) => {
-        const at = Math.round(seconds * EDITOR_FPS);
+        const at = Math.round(seconds * fps);
         const hit = clipsRef.current.filter((clip) => (!track || clip.track === track) && clip.start <= at && at < clip.start + clip.duration);
         return applySelection(
             hit.map((clip) => clip.id),
@@ -913,8 +932,8 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         if (!targets.length) throw new Error("没有可移动的片段");
         if (targets.some((clip) => lockedTracksRef.current.has(clip.track))) throw new Error(t("editor.rough.trackLocked"));
         const minStart = Math.min(...targets.map((clip) => clip.start));
-        let delta = typeof opts.offsetSeconds === "number" ? Math.round(opts.offsetSeconds * EDITOR_FPS) : 0;
-        if (typeof opts.toSeconds === "number") delta = Math.round(opts.toSeconds * EDITOR_FPS) - minStart;
+        let delta = typeof opts.offsetSeconds === "number" ? Math.round(opts.offsetSeconds * fps) : 0;
+        if (typeof opts.toSeconds === "number") delta = Math.round(opts.toSeconds * fps) - minStart;
         delta = Math.max(delta, -minStart);
         let trackMap: Map<string, TimelineClip["track"]> | null = null;
         if (opts.track) {
@@ -970,7 +989,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
             throw new Error(t("editor.rough.trackLocked"));
         let next = { ...clip };
         if (typeof opts.inPointSeconds === "number") {
-            const inPoint = Math.round(opts.inPointSeconds * EDITOR_FPS);
+            const inPoint = Math.round(opts.inPointSeconds * fps);
             if (inPoint < 0) throw new Error("inPoint 不能为负数");
             const timelineShift = (inPoint - clip.inPoint) / (clip.speed ?? 1);
             if (clip.start + timelineShift < 0) throw new Error("裁切后片段起点为负");
@@ -978,7 +997,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
             next = { ...next, start: clip.start + timelineShift, inPoint, duration: clip.duration - timelineShift };
         }
         if (typeof opts.durationSeconds === "number") {
-            next = { ...next, duration: Math.max(1, Math.round(opts.durationSeconds * EDITOR_FPS)) };
+            next = { ...next, duration: Math.max(1, Math.round(opts.durationSeconds * fps)) };
         }
         commitClips((previous) =>
             previous.map((item) => {
@@ -988,7 +1007,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         );
         setSelectedClipIds(group);
         setPrimaryClipId(clip.id);
-        return { clipId: clip.id, start: next.start / EDITOR_FPS, duration: next.duration / EDITOR_FPS, inPoint: next.inPoint / EDITOR_FPS };
+        return { clipId: clip.id, start: next.start / fps, duration: next.duration / fps, inPoint: next.inPoint / fps };
     };
 
     const splitAtPlayhead = () => {
@@ -1034,8 +1053,8 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         if (item.importKind !== "audio" && isAudioTrack(track)) throw new Error("视频/图片素材只能放入视频轨");
         if (lockedTracksRef.current.has(track)) throw new Error(t("editor.rough.trackLocked"));
         const seconds = item.importKind === "image" ? 5 : await readMediaDuration(item.url, item.importKind);
-        const frames = Math.max(1, Math.round(seconds * EDITOR_FPS));
-        const start = typeof opts.atSeconds === "number" ? Math.max(0, Math.round(opts.atSeconds * EDITOR_FPS)) : clipsRef.current.filter((clip) => clip.track === track).reduce((max, clip) => Math.max(max, clip.start + clip.duration), 0);
+        const frames = Math.max(1, Math.round(seconds * fps));
+        const start = typeof opts.atSeconds === "number" ? Math.max(0, Math.round(opts.atSeconds * fps)) : clipsRef.current.filter((clip) => clip.track === track).reduce((max, clip) => Math.max(max, clip.start + clip.duration), 0);
         const clip: TimelineClip = { id: nanoid(), itemId: item.id, track, start, duration: frames, inPoint: 0, label: item.title, sourcePath: item.sourcePath };
         const additions: TimelineClip[] = [clip];
         if (item.importKind === "video" && (await probeVideoAudio(item))) {
@@ -1049,7 +1068,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         commitClips((previous) => [...previous, ...additions]);
         setSelectedClipIds(new Set(additions.map((entry) => entry.id)));
         setPrimaryClipId(clip.id);
-        return { clipId: clip.id, track, start: start / EDITOR_FPS, duration: frames / EDITOR_FPS };
+        return { clipId: clip.id, track, start: start / fps, duration: frames / fps };
     };
 
     const snapFrame = (value: number, excludeIds?: Set<string> | string) => {
@@ -1100,6 +1119,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
             recorded = true;
             pushHistory();
         };
+
         const origin = { ...clip };
         const move = (moveEvent: PointerEvent) => {
             if (!moving) {
@@ -1140,6 +1160,42 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
             record();
             const end = Math.max(origin.start + 1, snapFrame(origin.start + origin.duration + delta, clip.id));
             setClips((previous) => previous.map((item) => (groupIds.has(item.id) ? { ...item, duration: end - origin.start } : item)));
+        };
+        const up = () => {
+            window.removeEventListener("pointermove", move);
+            window.removeEventListener("pointerup", up);
+        };
+        window.addEventListener("pointermove", move);
+        window.addEventListener("pointerup", up);
+    };
+
+    const beginFadeDrag = (event: ReactPointerEvent, clip: TimelineClip, edge: "in" | "out") => {
+        event.preventDefault();
+        event.stopPropagation();
+        selectOnly(clip.id);
+        if (lockedTracksRef.current.has(clip.track)) {
+            message.warning(t("editor.rough.trackLocked"));
+            return;
+        }
+        const startX = event.clientX;
+        const originFadeIn = clip.fadeIn ?? 0;
+        const originFadeOut = clip.fadeOut ?? 0;
+        const group = linkedClipIds(clipsRef.current, [clip.id]);
+        let recorded = false;
+        const move = (moveEvent: PointerEvent) => {
+            if (!recorded && Math.abs(moveEvent.clientX - startX) < 2) return;
+            if (!recorded) {
+                pushHistory();
+                recorded = true;
+            }
+            const delta = Math.round((moveEvent.clientX - startX) / pxRef.current);
+            setClips((previous) =>
+                previous.map((item) => {
+                    if (!group.has(item.id)) return item;
+                    if (edge === "in") return { ...item, fadeIn: Math.max(0, Math.min(item.duration - (item.fadeOut ?? 0), originFadeIn + delta)) };
+                    return { ...item, fadeOut: Math.max(0, Math.min(item.duration - (item.fadeIn ?? 0), originFadeOut - delta)) };
+                }),
+            );
         };
         const up = () => {
             window.removeEventListener("pointermove", move);
@@ -1273,9 +1329,9 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         return () => window.removeEventListener("keydown", onKey);
     }, [active, playing, selectedClipIds, selectedClip, selectedTrack, clips, mode, activeClip, items, itemById, editable, onSelectItem, historyVersion, inFrame, outFrame]);
 
-    const secondWidth = pxPerFrame * EDITOR_FPS;
+    const secondWidth = pxPerFrame * fps;
     const labelEvery = secondWidth >= 100 ? 1 : secondWidth >= 50 ? 2 : 5;
-    const labels = Array.from({ length: Math.ceil(totalFrames / EDITOR_FPS / labelEvery) + 1 }, (_, index) => index * labelEvery);
+    const labels = Array.from({ length: Math.ceil(totalFrames / fps / labelEvery) + 1 }, (_, index) => index * labelEvery);
     const isDark = theme === "dark";
     const gridStyle = {
         backgroundImage: `repeating-linear-gradient(to right, ${isDark ? "rgba(255,255,255,.16)" : "rgba(0,0,0,.12)"} 0 1px, transparent 1px ${secondWidth}px), repeating-linear-gradient(to right, ${isDark ? "rgba(255,255,255,.06)" : "rgba(0,0,0,.05)"} 0 1px, transparent 1px ${Math.max(4, pxPerFrame * 5)}px)`,
@@ -1343,7 +1399,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                         <span className="min-w-0 flex-1 truncate text-stone-800 dark:text-stone-200">
                             {activeItem ? (activeItem.kind === "placeholder" ? `${t("editor.rough.notUploaded")} · ${activeItem.shot}` : activeItem.title) : t("editor.rough.timelineEmpty")}
                         </span>
-                        <span className="shrink-0 tabular-nums text-stone-500 dark:text-stone-400">{formatTimecode(playhead / EDITOR_FPS)}</span>
+                        <span className="shrink-0 tabular-nums text-stone-500 dark:text-stone-400">{formatTimecode(playhead / fps, fps)}</span>
                     </div>
                     <div className="editor-program-monitor relative min-h-0 flex-1">
                         <div className="editor-program-picture">
@@ -1368,7 +1424,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                 </div>
             </div>
 
-            <TransportBar playhead={playhead} playing={playing} totalFrames={totalFrames} onSeek={seek} onStep={step} onToggle={toggle} />
+            <TransportBar playhead={playhead} playing={playing} totalFrames={totalFrames} fps={fps} onSeek={seek} onStep={step} onToggle={toggle} />
 
             <div className="editor-timeline-panel">
                 <div className="editor-timeline-toolbar">
@@ -1523,6 +1579,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                                                         selected={selectedClipIds.has(clip.id)}
                                                         editable={editable && !lockedTracks.has(track)}
                                                         pxPerFrame={pxPerFrame}
+                                                        fps={fps}
                                                         onSelect={(additive) => selectClip(clip.id, !!additive)}
                                                         onPick={() => {
                                                             setPlaying(false);
@@ -1534,6 +1591,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                                                         }}
                                                         onReplace={() => onRequestReplace?.(clip.itemId)}
                                                         onDrag={beginClipDrag}
+                                                        onFadeDrag={beginFadeDrag}
                                                         audio={audio}
                                                     />
                                                 );

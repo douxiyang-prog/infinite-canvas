@@ -723,10 +723,60 @@
     .editor-trim-handle {
         position: absolute;
         inset-block: 0;
-        z-index: 20;
-        width: 6px;
+        z-index: 18;
+        width: 3px;
         cursor: ew-resize;
-        background: rgba(255, 193, 52, 0.5);
+        background: rgba(255, 193, 52, 0.28);
+    }
+
+    .editor-fade-lines {
+        pointer-events: none;
+        position: absolute;
+        inset: 0;
+        z-index: 14;
+        width: 100%;
+        height: 100%;
+        overflow: visible;
+    }
+
+    .editor-fade-lines path {
+        fill: none;
+        stroke: #dfffe6;
+        stroke-width: 1.4;
+        vector-effect: non-scaling-stroke;
+    }
+
+    .editor-fade-handle {
+        position: absolute;
+        top: 15px;
+        z-index: 30;
+        width: 9px;
+        height: 9px;
+        border: 2px solid #dfffe6;
+        border-radius: 50%;
+        background: #244c34;
+        cursor: ew-resize;
+        box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+    }
+
+    .editor-fade-handle::after {
+        position: absolute;
+        top: -15px;
+        color: #dfffe6;
+        font-size: 8px;
+        font-weight: 700;
+        line-height: 12px;
+        white-space: nowrap;
+    }
+
+    .editor-fade-handle-in::after {
+        left: -2px;
+        content: "IN";
+    }
+
+    .editor-fade-handle-out::after {
+        right: -2px;
+        content: "OUT";
     }
 
     .editor-trim-handle-left {
@@ -735,6 +785,11 @@
 
     .editor-trim-handle-right {
         right: 0;
+    }
+
+    .editor-trim-handle:hover {
+        width: 5px;
+        background: rgba(255, 193, 52, 0.9);
     }
 
     .editor-clip-waveform {

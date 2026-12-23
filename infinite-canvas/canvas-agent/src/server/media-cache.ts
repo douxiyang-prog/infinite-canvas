@@ -213,10 +213,14 @@ function probeMediaWaveform(source?: string, url?: string, cacheKey = source || 
 type ExportClip = {
     source?: string;
     url?: string;
-    type?: "video" | "image";
+    type?: "video" | "image" | "audio";
     timelineStart: number;
     duration: number;
     sourceIn: number;
+    speed?: number;
+    gainDb?: number;
+    fadeIn?: number;
+    fadeOut?: number;
 };
 
 async function downloadTo(url: string, output: string) {
@@ -225,25 +229,51 @@ async function downloadTo(url: string, output: string) {
     await pipeline(Readable.fromWeb(response.body as never), fs.createWriteStream(output));
 }
 
-function exportArgs(files: string[], clips: ExportClip[], width: number, height: number, fps: number, duration: number, output: string) {
+export function exportArgs(files: string[], clips: ExportClip[], width: number, height: number, fps: number, duration: number, output: string) {
     const inputs: string[] = [];
     for (const [index, clip] of clips.entries()) {
         const file = files[index];
         if (clip.type === "image") {
             inputs.push("-loop", "1", "-t", String(clip.duration), "-i", file);
         } else {
-            inputs.push("-ss", String(clip.sourceIn), "-t", String(clip.duration), "-i", file);
+            inputs.push("-ss", String(clip.sourceIn), "-t", String(clip.duration * Math.max(0.25, Math.min(4, clip.speed || 1))), "-i", file);
         }
     }
     const filters: string[] = [`color=c=black:s=${width}x${height}:r=${fps}:d=${duration}[base]`];
+    const audioLabels: string[] = [];
     let previous = "base";
     clips.forEach((clip, index) => {
         const start = Math.max(0, clip.timelineStart);
         const end = start + clip.duration;
-        filters.push(`[${index}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,setpts=PTS-STARTPTS+${start}/TB[v${index}]`);
+        if (clip.type === "audio") {
+            const speed = Math.max(0.25, Math.min(4, clip.speed || 1));
+            const gainDb = Math.max(-60, Math.min(24, clip.gainDb || 0));
+            const fadeIn = Math.max(0, Math.min(clip.duration, clip.fadeIn || 0));
+            const fadeOut = Math.max(0, Math.min(clip.duration, clip.fadeOut || 0));
+            const atempo: string[] = [];
+            let tempo = speed;
+            while (tempo > 2) {
+                atempo.push("atempo=2");
+                tempo /= 2;
+            }
+            while (tempo < 0.5) {
+                atempo.push("atempo=0.5");
+                tempo /= 0.5;
+            }
+            atempo.push(`atempo=${tempo}`);
+            const audioFilters = [`[${index}:a]${atempo[0]}`, ...atempo.slice(1), `volume=${gainDb}dB`];
+            if (fadeIn > 0) audioFilters.push(`afade=t=in:st=0:d=${fadeIn}`);
+            if (fadeOut > 0) audioFilters.push(`afade=t=out:st=${Math.max(0, clip.duration - fadeOut)}:d=${fadeOut}`);
+            audioFilters.push(`adelay=${Math.round(start * 1000)}|${Math.round(start * 1000)}`);
+            filters.push(`${audioFilters.join(",")}[a${index}]`);
+            audioLabels.push(`[a${index}]`);
+            return;
+        }
+        filters.push(`[${index}:v]setpts=(PTS-STARTPTS)/${Math.max(0.25, Math.min(4, clip.speed || 1))}+${start}/TB,scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1[v${index}]`);
         filters.push(`[${previous}][v${index}]overlay=0:0:eof_action=pass:enable='gte(t,${start})*lt(t,${end})'[o${index}]`);
         previous = `o${index}`;
     });
+    if (audioLabels.length) filters.push(`${audioLabels.join("")}amix=inputs=${audioLabels.length}:duration=longest:normalize=0,apad=whole_dur=${duration}[mix]`);
     return [
         "-hide_banner",
         "-y",
@@ -252,7 +282,7 @@ function exportArgs(files: string[], clips: ExportClip[], width: number, height:
         filters.join(";"),
         "-map",
         `[${previous}]`,
-        "-an",
+        ...(audioLabels.length ? ["-map", "[mix]"] : ["-an"]),
         "-c:v",
         "libx264",
         "-preset",
@@ -261,6 +291,7 @@ function exportArgs(files: string[], clips: ExportClip[], width: number, height:
         "18",
         "-pix_fmt",
         "yuv420p",
+        ...(audioLabels.length ? ["-c:a", "aac", "-b:a", "192k"] : []),
         "-r",
         String(fps),
         "-t",
@@ -510,7 +541,7 @@ export function createMediaCacheRouter() {
         if (!clips.length) return void res.status(422).json({ ok: false, error: "没有可导出的片段" });
         const width = Math.max(16, Math.round(Number(body.width) || 1920));
         const height = Math.max(16, Math.round(Number(body.height) || 1080));
-        const fps = Math.max(1, Math.round(Number(body.fps) || 25));
+        const fps = Math.max(1, Math.min(240, Number(body.fps) || 25));
         const duration = Math.max(0.04, Number(body.duration) || 0);
         const format = body.format === "mov" ? "mov" : "mp4";
         const id = randomUUID();
