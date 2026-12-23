@@ -7,6 +7,7 @@ description: Implemented changes that still need manual verification
 
 The current release needs manual verification in these areas:
 
+- Local version and offline startup: the app must display `v3.7.0` and open only the bundled changelog. Starting the web app, Agent, or plugin manager must not request the upstream GitHub repository, upstream npm Agent package, or upstream jsDelivr plugin registry; local Agent Manager connection guidance must remain available.
 - Editing Desk sequence frame rate: switch a sequence between 23.976/24/25/29.97/30/50/60 fps. Clip start/duration/in/out points, linked video/audio, fades and playhead must preserve their time in seconds. Save/reopen, FCP XML, Agent state, and video export must all use the selected fractional or integer fps.
 - Editing Desk audio export: export a timeline with linked video audio, independent A1/A2 audio, speed, gain, fade-in/fade-out, and hidden audio tracks. The result must contain one mixed AAC track, exclude hidden/range-excluded audio, keep A/V in sync, avoid duplicated linked sound, and remain a silent video when no audible clips exist.
 - Editing Desk Save As: when a default save directory is already selected, Save must continue writing the current project file, but Save As must always show a system file picker. On HTTPS/localhost use the browser picker; on LAN HTTP use the Agent Windows SaveFileDialog. Cancel must leave the current file/state unchanged, and a successful Save As must become the new current file for later Save operations.
