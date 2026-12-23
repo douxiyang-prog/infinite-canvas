@@ -1949,6 +1949,8 @@ export default {
             dshCanvasText: "Uses one of the current user's Canvas text channels, including its Base URL, API key, and model, for Agent chat.",
             dshCanvasLabel: "Canvas channel",
             dshCanvasChannel: "Select a Canvas text channel",
+            localCodexChannel: "Local Codex channel",
+            localCodexHint: "Uses the local Codex configuration: {{baseUrl}}; the API key is never returned to the web page.",
             dshCanvasModel: "Select a text model",
             dshCanvasSave: "Use this channel",
             dshCanvasSaved: "Canvas channel applied. You can start chatting.",

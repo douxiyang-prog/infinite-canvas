@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import express, { type NextFunction, type Request, type Response } from "express";
 
@@ -19,6 +20,35 @@ import { DEFAULT_PORT, ensureSiteWorkspace, loadConfig, saveConfig, updateSiteWo
 import { logger } from "../utils/logger.js";
 import { checkVersions } from "../version-check.js";
 import { SkillStore, SkillStoreError } from "../skills/store.js";
+
+async function readLocalCodexChannel() {
+    const file = path.join(os.homedir(), ".codex", "config.toml");
+    let text = "";
+    try {
+        text = await readFile(file, "utf8");
+    } catch {
+        return null;
+    }
+    const root = text.slice(0, text.search(/^\s*\[/m) >= 0 ? text.search(/^\s*\[/m) : text.length);
+    const model = root.match(/^\s*model\s*=\s*"((?:\\.|[^"\\])*)"/m)?.[1]?.trim() || "";
+    const provider = root.match(/^\s*model_provider\s*=\s*"((?:\\.|[^"\\])*)"/m)?.[1]?.trim() || "";
+    if (!provider || !model) return null;
+    const escaped = provider.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const header = new RegExp(`^\\s*\\[model_providers\\.${escaped}\\]\\s*$`, "m").exec(text);
+    if (!header) return { id: "local-codex", provider, name: provider, model, baseUrl: "", hasApiKey: false };
+    const start = header.index + header[0].length;
+    const end = text.slice(start).search(/^\s*\[/m);
+    const section = text.slice(start, end >= 0 ? start + end : text.length);
+    const value = (key: string) => section.match(new RegExp(`^\\s*${key}\\s*=\\s*\"((?:\\\\.|[^\"\\\\])*)\"`, "m"))?.[1] || "";
+    return {
+        id: "local-codex",
+        provider,
+        name: value("name") || provider,
+        model,
+        baseUrl: value("base_url"),
+        hasApiKey: Boolean(value("experimental_bearer_token")),
+    };
+}
 
 /** 启动仅监听本机的 Canvas Agent HTTP 服务。 */
 export function startHttpServer() {
@@ -142,7 +172,7 @@ export function startHttpServer() {
         next();
     });
     app.get("/health", (_req, res) => res.json(session.health()));
-    app.get("/config", (_req, res) => res.json({ ok: true, protocolVersion: AGENT_PROTOCOL_VERSION, url: config.url, hasToken: true, runtime: agentRuntime }));
+    app.get("/config", async (_req, res) => res.json({ ok: true, protocolVersion: AGENT_PROTOCOL_VERSION, url: config.url, hasToken: true, runtime: agentRuntime, localCodexChannel: agentRuntime === "codex" ? await readLocalCodexChannel() : null }));
     app.use((req, res, next) => {
         if (validToken(req, requestUrl(req, config), config.token)) return next();
         res.status(401).json({ ok: false, error: "invalid token" });

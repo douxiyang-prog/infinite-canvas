@@ -11,9 +11,11 @@ import { useConfigStore, type ModelChannel } from "@/stores/use-config-store";
 
 const AGENT_PLUGIN_REMOVE_COMMAND = "codex plugin remove infinite-canvas";
 const AGENT_MCP_REMOVE_COMMAND = "codex mcp remove infinite-canvas";
+const LOCAL_CODEX_CHANNEL_ID = "local-codex";
 
 type DshConfig = { provider: string; model: string; hasApiKey: boolean; available?: boolean; runtime: "dsh" | "ark" | "canvas" };
-type AgentRuntimeInfo = { protocolVersion?: number; runtime: "codex" | "dsh" | "ark" | "canvas" };
+type LocalCodexChannel = { id: string; provider: string; name: string; model: string; baseUrl: string; hasApiKey: boolean };
+type AgentRuntimeInfo = { protocolVersion?: number; runtime: "codex" | "dsh" | "ark" | "canvas"; localCodexChannel?: LocalCodexChannel | null };
 type CanvasAgentChannel = { channelId?: string; channelName?: string; baseUrl?: string; model?: string; hasApiKey?: boolean };
 
 function absoluteChannelBaseUrl(value: string) {
@@ -61,12 +63,14 @@ export function AgentConnectView({
     const autoAppliedCanvasChannelRef = useRef("");
     const channels = useConfigStore((state) => state.config.channels);
     const codexRuntime = agentRuntime?.runtime === "codex";
+    const localCodexChannel = agentRuntime?.localCodexChannel ?? null;
+    const selectedLocalCodex = canvasChannelId === LOCAL_CODEX_CHANNEL_ID;
     const canvasChannels = useMemo(
         () => channels.filter((channel) => channel.baseUrl.trim() && channel.apiKey.trim() && channel.models.some((model) => model.capability === "text") && (!codexRuntime || channel.apiFormat === "openai")),
         [channels, codexRuntime],
     );
     const canvasChannelRuntime = codexRuntime || dshConfig?.runtime === "canvas";
-    const selectedCanvasChannel = canvasChannels.find((channel) => channel.id === canvasChannelId) || null;
+    const selectedCanvasChannel = selectedLocalCodex ? null : canvasChannels.find((channel) => channel.id === canvasChannelId) || null;
     const selectedCanvasChannelBaseUrl = selectedCanvasChannel ? absoluteChannelBaseUrl(selectedCanvasChannel.baseUrl) : "";
     const runtimeOptions = [
         { label: t("agent.connect.dshNative"), value: "ark" as const },
@@ -91,15 +95,23 @@ export function AgentConnectView({
         };
     }, [connected, token, url]);
     useEffect(() => {
-        if (!canvasChannelRuntime || (canvasChannelId && canvasChannels.some((channel) => channel.id === canvasChannelId)) || !canvasChannels.length) return;
+        if (!canvasChannelRuntime || (canvasChannelId && (canvasChannelId === LOCAL_CODEX_CHANNEL_ID || canvasChannels.some((channel) => channel.id === canvasChannelId))) || (!canvasChannels.length && !localCodexChannel)) return;
         const savedChannelId = localStorage.getItem("canvas-agent-canvas-channel-id") || "";
+        if (localCodexChannel && (savedChannelId === LOCAL_CODEX_CHANNEL_ID || !canvasChannels.length)) {
+            setCanvasChannelId(LOCAL_CODEX_CHANNEL_ID);
+            setCanvasModel(localCodexChannel.model);
+            return;
+        }
         const channel = canvasChannels.find((item) => item.id === savedChannelId) || canvasChannels[0];
         const textModels = channel.models.filter((model) => model.capability === "text");
         const savedModel = localStorage.getItem("canvas-agent-canvas-model") || "";
         setCanvasChannelId(channel.id);
         setCanvasModel(textModels.some((model) => model.name === savedModel) ? savedModel : textModels[0]?.name || "");
-    }, [canvasChannelId, canvasChannels, canvasChannelRuntime]);
-    const steps = [{ title: t("agent.connect.pluginTitle"), text: t("agent.connect.pluginText") }, { title: t("agent.connect.directTitle"), text: t("agent.connect.directText"), command: "npx -y @basketikun/canvas-agent@latest" }];
+    }, [canvasChannelId, canvasChannels, canvasChannelRuntime, localCodexChannel]);
+    const steps = [
+        { title: t("agent.connect.pluginTitle"), text: t("agent.connect.pluginText") },
+        { title: t("agent.connect.directTitle"), text: t("agent.connect.directText"), command: "npx -y @basketikun/canvas-agent@latest" },
+    ];
     const statusText = connectError ? t("agent.status.failed") : connected ? activity : enabled ? t("agent.status.connecting") : t("agent.status.disconnected");
     const statusColor = connectError ? "#dc2626" : connected ? "#16a34a" : enabled ? "#d97706" : theme.node.muted;
     const copyCommand = (command: string) => {
@@ -159,18 +171,16 @@ export function AgentConnectView({
         localStorage.setItem("canvas-agent-canvas-channel-id", channel.id);
         localStorage.setItem("canvas-agent-canvas-model", model);
         useAgentStore.getState().setAgentState({
-            models: [{
-                id: model,
-                model,
-                displayName: `${model} · ${channel.name}`,
-                defaultReasoningEffort: "high",
-                supportedReasoningEfforts: [
-                    { reasoningEffort: "low" },
-                    { reasoningEffort: "high" },
-                    { reasoningEffort: "max" },
-                ],
-                isDefault: true,
-            }],
+            models: [
+                {
+                    id: model,
+                    model,
+                    displayName: `${model} · ${channel.name}`,
+                    defaultReasoningEffort: "high",
+                    supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "high" }, { reasoningEffort: "max" }],
+                    isDefault: true,
+                },
+            ],
             model,
             reasoningEffort: "high",
         });
@@ -190,10 +200,30 @@ export function AgentConnectView({
         rememberCanvasChannel(channel, model);
     };
     const saveCanvasChannel = async () => {
-        if (!selectedCanvasChannel || !canvasModel || savingCanvasChannel) return;
+        if ((!selectedCanvasChannel && !selectedLocalCodex) || !canvasModel || savingCanvasChannel) return;
         setSavingCanvasChannel(true);
         try {
-            await applyCanvasChannel(selectedCanvasChannel, canvasModel);
+            if (selectedLocalCodex && localCodexChannel) {
+                await fetchAgentJson(url.trim().replace(/\/$/, ""), token.trim(), "/agent/canvas-channel/clear", { method: "POST" });
+                localStorage.setItem("canvas-agent-canvas-channel-id", LOCAL_CODEX_CHANNEL_ID);
+                localStorage.setItem("canvas-agent-canvas-model", localCodexChannel.model);
+                useAgentStore.getState().setAgentState({
+                    models: [
+                        {
+                            id: localCodexChannel.model,
+                            model: localCodexChannel.model,
+                            displayName: `${localCodexChannel.model} · ${localCodexChannel.name}`,
+                            defaultReasoningEffort: "high",
+                            supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "high" }, { reasoningEffort: "max" }],
+                            isDefault: true,
+                        },
+                    ],
+                    model: localCodexChannel.model,
+                    reasoningEffort: "high",
+                });
+            } else if (selectedCanvasChannel) {
+                await applyCanvasChannel(selectedCanvasChannel, canvasModel);
+            }
             message.success(t("agent.connect.dshCanvasSaved"));
         } catch (error) {
             message.error(error instanceof Error ? error.message : t("agent.connect.dshCanvasSaveFailed"));
@@ -202,7 +232,7 @@ export function AgentConnectView({
         }
     };
     useEffect(() => {
-        if (!connected || !canvasChannelRuntime || !selectedCanvasChannel || !canvasModel) {
+        if (!connected || !canvasChannelRuntime || selectedLocalCodex || !selectedCanvasChannel || !canvasModel) {
             autoAppliedCanvasChannelRef.current = "";
             return;
         }
@@ -235,7 +265,45 @@ export function AgentConnectView({
             active = false;
             if (autoAppliedCanvasChannelRef.current === key) autoAppliedCanvasChannelRef.current = "";
         };
-    }, [canvasChannelRuntime, canvasModel, codexRuntime, connected, selectedCanvasChannel, token, url]);
+    }, [canvasChannelRuntime, canvasModel, codexRuntime, connected, selectedCanvasChannel, selectedLocalCodex, token, url]);
+    useEffect(() => {
+        if (!connected || !codexRuntime || !selectedLocalCodex || !localCodexChannel) return;
+        let active = true;
+        const key = `local-codex\0${localCodexChannel.provider}\0${localCodexChannel.model}`;
+        if (autoAppliedCanvasChannelRef.current === key) return;
+        autoAppliedCanvasChannelRef.current = key;
+        void (async () => {
+            try {
+                const current = await fetchAgentJson<{ channel?: CanvasAgentChannel | null }>(url.trim().replace(/\/$/, ""), token.trim(), "/agent/canvas-channel");
+                if (!active) return;
+                if (current.channel) {
+                    await fetchAgentJson(url.trim().replace(/\/$/, ""), token.trim(), "/agent/canvas-channel/clear", { method: "POST" });
+                }
+                localStorage.setItem("canvas-agent-canvas-channel-id", LOCAL_CODEX_CHANNEL_ID);
+                localStorage.setItem("canvas-agent-canvas-model", localCodexChannel.model);
+                useAgentStore.getState().setAgentState({
+                    models: [
+                        {
+                            id: localCodexChannel.model,
+                            model: localCodexChannel.model,
+                            displayName: `${localCodexChannel.model} · ${localCodexChannel.name}`,
+                            defaultReasoningEffort: "high",
+                            supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "high" }, { reasoningEffort: "max" }],
+                            isDefault: true,
+                        },
+                    ],
+                    model: localCodexChannel.model,
+                    reasoningEffort: "high",
+                });
+            } catch {
+                if (active) autoAppliedCanvasChannelRef.current = "";
+            }
+        })();
+        return () => {
+            active = false;
+            if (autoAppliedCanvasChannelRef.current === key) autoAppliedCanvasChannelRef.current = "";
+        };
+    }, [codexRuntime, connected, localCodexChannel, selectedLocalCodex, token, url]);
     const codexPluginReminder = (
         <div className="rounded-lg border px-3 py-2.5 text-xs leading-5" style={{ borderColor: theme.node.stroke, color: theme.node.muted }}>
             <div className="font-medium" style={{ color: theme.node.text }}>
@@ -266,8 +334,16 @@ export function AgentConnectView({
                 className="w-full"
                 value={canvasChannelId || undefined}
                 placeholder={t("agent.connect.dshCanvasChannel")}
-                options={canvasChannels.map((channel) => ({ label: `${channel.name} · ${channel.baseUrl}`, value: channel.id }))}
+                options={[
+                    ...(localCodexChannel ? [{ label: `${t("agent.connect.localCodexChannel")} · ${localCodexChannel.name} · ${localCodexChannel.baseUrl}`, value: LOCAL_CODEX_CHANNEL_ID }] : []),
+                    ...canvasChannels.map((channel) => ({ label: `${channel.name} · ${channel.baseUrl}`, value: channel.id })),
+                ]}
                 onChange={(value) => {
+                    if (value === LOCAL_CODEX_CHANNEL_ID) {
+                        setCanvasChannelId(value);
+                        setCanvasModel(localCodexChannel?.model || "");
+                        return;
+                    }
                     const channel = canvasChannels.find((item) => item.id === value);
                     const textModels = channel?.models.filter((model) => model.capability === "text") || [];
                     setCanvasChannelId(value);
@@ -279,10 +355,14 @@ export function AgentConnectView({
                     className="min-w-0 flex-1"
                     value={canvasModel || undefined}
                     placeholder={t("agent.connect.dshCanvasModel")}
-                    options={selectedCanvasChannel?.models.filter((model) => model.capability === "text").map((model) => ({ label: model.name, value: model.name })) || []}
+                    options={
+                        selectedLocalCodex && localCodexChannel
+                            ? [{ label: localCodexChannel.model, value: localCodexChannel.model }]
+                            : selectedCanvasChannel?.models.filter((model) => model.capability === "text").map((model) => ({ label: model.name, value: model.name })) || []
+                    }
                     onChange={setCanvasModel}
                 />
-                <Button className="!h-8 !shrink-0 !px-3" type="primary" loading={savingCanvasChannel} disabled={!selectedCanvasChannel || !canvasModel} onClick={() => void saveCanvasChannel()}>
+                <Button className="!h-8 !shrink-0 !px-3" type="primary" loading={savingCanvasChannel} disabled={(!selectedCanvasChannel && !selectedLocalCodex) || !canvasModel} onClick={() => void saveCanvasChannel()}>
                     {t("agent.connect.dshCanvasSave")}
                 </Button>
             </div>
@@ -291,7 +371,12 @@ export function AgentConnectView({
                     Base URL: {selectedCanvasChannelBaseUrl}
                 </div>
             ) : null}
-            {!canvasChannels.length ? (
+            {selectedLocalCodex && localCodexChannel ? (
+                <div className="truncate text-[11px] leading-5" style={{ color: theme.node.muted }} title={localCodexChannel.baseUrl}>
+                    {t("agent.connect.localCodexHint", { baseUrl: localCodexChannel.baseUrl })}
+                </div>
+            ) : null}
+            {!canvasChannels.length && !localCodexChannel ? (
                 <div className="text-xs leading-5" style={{ color: theme.node.muted }}>
                     {t("agent.connect.dshCanvasMissing")}
                 </div>
@@ -333,15 +418,7 @@ export function AgentConnectView({
                 </div>
                 {dshConfig ? (
                     <div className="rounded-lg border p-3" style={{ borderColor: theme.node.stroke }}>
-                        <Segmented
-                            block
-                            size="small"
-                            className="mb-3"
-                            value={dshConfig.runtime}
-                            disabled={changingRuntime}
-                            onChange={(value) => void changeRuntime(value as "dsh" | "ark" | "canvas")}
-                            options={runtimeOptions}
-                        />
+                        <Segmented block size="small" className="mb-3" value={dshConfig.runtime} disabled={changingRuntime} onChange={(value) => void changeRuntime(value as "dsh" | "ark" | "canvas")} options={runtimeOptions} />
                         <div className="flex items-start justify-between gap-3">
                             <div>
                                 <div className="text-sm font-medium leading-5">{t("agent.connect.dshTitle")}</div>
@@ -359,8 +436,16 @@ export function AgentConnectView({
                                     className="w-full"
                                     value={canvasChannelId || undefined}
                                     placeholder={t("agent.connect.dshCanvasChannel")}
-                                    options={canvasChannels.map((channel) => ({ label: `${channel.name} · ${channel.baseUrl}`, value: channel.id }))}
+                                    options={[
+                                        ...(codexRuntime && localCodexChannel ? [{ label: `${t("agent.connect.localCodexChannel")} · ${localCodexChannel.name} · ${localCodexChannel.baseUrl}`, value: LOCAL_CODEX_CHANNEL_ID }] : []),
+                                        ...canvasChannels.map((channel) => ({ label: `${channel.name} · ${channel.baseUrl}`, value: channel.id })),
+                                    ]}
                                     onChange={(value) => {
+                                        if (value === LOCAL_CODEX_CHANNEL_ID) {
+                                            setCanvasChannelId(value);
+                                            setCanvasModel(localCodexChannel?.model || "");
+                                            return;
+                                        }
                                         const channel = canvasChannels.find((item) => item.id === value);
                                         const textModels = channel?.models.filter((model) => model.capability === "text") || [];
                                         setCanvasChannelId(value);
@@ -372,10 +457,14 @@ export function AgentConnectView({
                                         className="min-w-0 flex-1"
                                         value={canvasModel || undefined}
                                         placeholder={t("agent.connect.dshCanvasModel")}
-                                        options={selectedCanvasChannel?.models.filter((model) => model.capability === "text").map((model) => ({ label: model.name, value: model.name })) || []}
+                                        options={
+                                            selectedLocalCodex && localCodexChannel
+                                                ? [{ label: localCodexChannel.model, value: localCodexChannel.model }]
+                                                : selectedCanvasChannel?.models.filter((model) => model.capability === "text").map((model) => ({ label: model.name, value: model.name })) || []
+                                        }
                                         onChange={setCanvasModel}
                                     />
-                                    <Button className="!h-8 !shrink-0 !px-3" type="primary" loading={savingCanvasChannel} disabled={!selectedCanvasChannel || !canvasModel} onClick={() => void saveCanvasChannel()}>
+                                    <Button className="!h-8 !shrink-0 !px-3" type="primary" loading={savingCanvasChannel} disabled={(!selectedCanvasChannel && !selectedLocalCodex) || !canvasModel} onClick={() => void saveCanvasChannel()}>
                                         {t("agent.connect.dshCanvasSave")}
                                     </Button>
                                 </div>
@@ -384,7 +473,12 @@ export function AgentConnectView({
                                         Base URL: {selectedCanvasChannelBaseUrl}
                                     </div>
                                 ) : null}
-                                {!canvasChannels.length ? (
+                                {selectedLocalCodex && localCodexChannel ? (
+                                    <div className="truncate text-[11px] leading-5" style={{ color: theme.node.muted }} title={localCodexChannel.baseUrl}>
+                                        {t("agent.connect.localCodexHint", { baseUrl: localCodexChannel.baseUrl })}
+                                    </div>
+                                ) : null}
+                                {!canvasChannels.length && !(codexRuntime && localCodexChannel) ? (
                                     <div className="text-xs leading-5" style={{ color: theme.node.muted }}>
                                         {t("agent.connect.dshCanvasMissing")}
                                     </div>

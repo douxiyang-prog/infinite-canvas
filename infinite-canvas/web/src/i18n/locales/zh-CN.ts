@@ -1895,6 +1895,8 @@ export default {
             dshCanvasText: "读取当前用户在 Canvas 中可用的文本渠道，通过该渠道的 Base URL、Key 和模型进行 Agent 聊天。",
             dshCanvasLabel: "Canvas 渠道",
             dshCanvasChannel: "选择 Canvas 文本渠道",
+            localCodexChannel: "本地 Codex 渠道",
+            localCodexHint: "沿用本机 Codex 配置：{{baseUrl}}；API Key 不会返回网页。",
             dshCanvasModel: "选择文本模型",
             dshCanvasSave: "使用此渠道",
             dshCanvasSaved: "Canvas 渠道已应用，可以开始聊天。",
