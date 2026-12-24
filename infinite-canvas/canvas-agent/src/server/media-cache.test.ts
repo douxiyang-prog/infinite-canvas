@@ -35,3 +35,23 @@ test("export graph keeps silent video export valid", () => {
     assert.match(args.join(" "), /-an/);
     assert.doesNotMatch(args.join(" "), /amix=/);
 });
+
+test("export graph applies a custom 3D LUT file", () => {
+    const args = exportArgs(
+        ["input.mp4"],
+        [{
+            type: "video",
+            timelineStart: 0,
+            duration: 1,
+            sourceIn: 0,
+            colorGrade: { enabled: true, look: "custom:cinema", lutPath: "C:\\cache\\cinema.cube" },
+        }],
+        1920,
+        1080,
+        25,
+        1,
+        "output.mp4",
+    );
+    const graph = String(args[args.indexOf("-filter_complex") + 1]);
+    assert.match(graph, /lut3d=file=/);
+});

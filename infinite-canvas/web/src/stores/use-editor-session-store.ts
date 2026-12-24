@@ -1,7 +1,7 @@
 import { create } from "zustand";
 
 import type { ProjectDirectoryHandle, ProjectFileHandle } from "@/pages/editor/project-file";
-import type { EditorProjectMeta, EditorTimeline, MediaGroup, ReviewItem, ReviewNote, TimelineClip, TimelineSpec } from "@/pages/editor/types";
+import type { EditorMode, EditorProjectMeta, EditorTimeline, MediaGroup, ReviewItem, ReviewNote, TimelineClip, TimelineSpec } from "@/pages/editor/types";
 
 type EditorFilters = { eps: string; pipeline: string; status: string; q: string; mine: boolean };
 type SaveState = "idle" | "saved" | "unsaved" | "error";
@@ -28,7 +28,7 @@ type EditorSession = {
     activeTimelineId: string;
     notes: ReviewNote[];
     approvals: Record<string, "pending" | "approved">;
-    mode: "review" | "rough";
+    mode: EditorMode;
     currentId: string;
     filters: EditorFilters;
     keyword: string;
@@ -38,6 +38,7 @@ type EditorSession = {
     fps: number;
     hiddenTracks: string[];
     mutedTracks: string[];
+    soloTracks: string[];
     lockedTracks: string[];
     fileName: string;
     saveState: SaveState;
@@ -62,7 +63,7 @@ const emptySession: EditorSession = {
     activeTimelineId: "",
     notes: [],
     approvals: {},
-    mode: "review",
+    mode: "rough",
     currentId: "",
     filters: { eps: "", pipeline: "", status: "", q: "", mine: false },
     keyword: "",
@@ -72,6 +73,7 @@ const emptySession: EditorSession = {
     fps: 25,
     hiddenTracks: [],
     mutedTracks: [],
+    soloTracks: [],
     lockedTracks: [],
     fileName: "",
     saveState: "idle",

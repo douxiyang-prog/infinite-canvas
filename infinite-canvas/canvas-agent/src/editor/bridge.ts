@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 
 export type EditorCommandType =
+    | "get_frame"
     | "seek"
     | "select"
     | "insert_gap"

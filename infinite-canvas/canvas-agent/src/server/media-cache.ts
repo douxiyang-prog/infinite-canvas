@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 
-import { getCacheDirectory, getCgtwCacheDirectory, getMediaCacheDirectory, loadConfig, resolveCacheDirectory, saveConfig } from "../config.js";
+import { CONFIG_DIR, getCacheDirectory, getCgtwCacheDirectory, getMediaCacheDirectory, loadConfig, resolveCacheDirectory, saveConfig } from "../config.js";
 import { findFfmpeg } from "../cgtw/convert.js";
 
 const CACHE_TTL_MS = 7 * 24 * 3600 * 1000;
@@ -221,6 +221,26 @@ type ExportClip = {
     gainDb?: number;
     fadeIn?: number;
     fadeOut?: number;
+    colorGrade?: {
+        enabled?: boolean;
+        look?: string;
+        lookIntensity?: number;
+        lutText?: string;
+        lutName?: string;
+        lutPath?: string;
+        exposure?: number;
+        contrast?: number;
+        saturation?: number;
+        temperature?: number;
+        tint?: number;
+        shadows?: { x: number; y: number };
+        midtones?: { x: number; y: number };
+        highlights?: { x: number; y: number };
+        shadowsLevel?: number;
+        midtonesLevel?: number;
+        highlightsLevel?: number;
+        fade?: number;
+    };
 };
 
 async function downloadTo(url: string, output: string) {
@@ -269,7 +289,53 @@ export function exportArgs(files: string[], clips: ExportClip[], width: number, 
             audioLabels.push(`[a${index}]`);
             return;
         }
-        filters.push(`[${index}:v]setpts=(PTS-STARTPTS)/${Math.max(0.25, Math.min(4, clip.speed || 1))}+${start}/TB,scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1[v${index}]`);
+        const grade = clip.colorGrade;
+        const videoFilters = [`[${index}:v]setpts=(PTS-STARTPTS)/${Math.max(0.25, Math.min(4, clip.speed || 1))}+${start}/TB`, `scale=${width}:${height}:force_original_aspect_ratio=decrease`, `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`, "setsar=1"];
+        if (grade?.enabled !== false && grade) {
+            videoFilters.push(
+                `eq=brightness=${Math.max(-1, Math.min(1, (Math.pow(2, grade.exposure || 0) - 1) * 0.6))}:contrast=${Math.max(0.1, 1 + (grade.contrast || 0) / 100)}:saturation=${Math.max(0, 1 + (grade.saturation || 0) / 100)}`,
+            );
+            const temperature = Math.max(-0.2, Math.min(0.2, (grade.temperature || 0) / 500));
+            const tint = Math.max(-0.2, Math.min(0.2, (grade.tint || 0) / 500));
+            if (temperature || tint) videoFilters.push(`colorbalance=rs=${temperature}:bs=${-temperature}:gs=${-tint}:gm=${-tint}`);
+            const wheelOffset = (point?: { x: number; y: number }) => {
+                if (!point) return { r: 0, g: 0, b: 0 };
+                const magnitude = Math.min(1, Math.hypot(point.x, point.y));
+                if (magnitude <= 0) return { r: 0, g: 0, b: 0 };
+                const angle = Math.atan2(point.y, point.x);
+                const third = (2 * Math.PI) / 3;
+                const scale = magnitude * 0.22;
+                return {
+                    r: Math.cos(angle) * scale,
+                    g: Math.cos(angle - third) * scale,
+                    b: Math.cos(angle + third) * scale,
+                };
+            };
+            const shadow = wheelOffset(grade.shadows);
+            const midtone = wheelOffset(grade.midtones);
+            const highlight = wheelOffset(grade.highlights);
+            const shadowLevel = Math.max(-0.2, Math.min(0.2, (grade.shadowsLevel || 0) / 500));
+            const midtoneLevel = Math.max(-0.2, Math.min(0.2, (grade.midtonesLevel || 0) / 500));
+            const highlightLevel = Math.max(-0.2, Math.min(0.2, (grade.highlightsLevel || 0) / 500));
+            if (shadow.r || shadow.g || shadow.b || midtone.r || midtone.g || midtone.b || highlight.r || highlight.g || highlight.b || shadowLevel || midtoneLevel || highlightLevel) {
+                videoFilters.push(
+                    `colorbalance=rs=${shadow.r + shadowLevel}:gs=${shadow.g + shadowLevel}:bs=${shadow.b + shadowLevel}:rm=${midtone.r + midtoneLevel}:gm=${midtone.g + midtoneLevel}:bm=${midtone.b + midtoneLevel}:rh=${highlight.r + highlightLevel}:gh=${highlight.g + highlightLevel}:bh=${highlight.b + highlightLevel}`,
+                );
+            }
+            const strength = Math.max(0, Math.min(1, (grade.lookIntensity ?? 100) / 100));
+            if (grade.look === "warm-film" && strength) videoFilters.push(`eq=saturation=${1 - 0.08 * strength}:brightness=${0.015 * strength},colorbalance=rs=${0.08 * strength}:bs=${-0.04 * strength}`);
+            if (grade.look === "teal-orange" && strength) videoFilters.push(`eq=saturation=${1 + 0.1 * strength}:contrast=${1 + 0.04 * strength},colorbalance=rs=${0.06 * strength}:bs=${0.04 * strength}`);
+            if (grade.look === "cool-night" && strength) videoFilters.push(`eq=saturation=${1 - 0.12 * strength}:brightness=${-0.08 * strength},colorbalance=rs=${-0.04 * strength}:bs=${0.1 * strength}`);
+            if (grade.look === "mono" && strength) videoFilters.push(`eq=saturation=${1 - strength}:contrast=${1 + 0.1 * strength}`);
+            if (grade.lutPath && (grade.look?.startsWith("custom:") || grade.look?.startsWith("file:"))) {
+                videoFilters.push(`lut3d=file='${grade.lutPath.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}:interp=tetrahedral'`);
+            }
+            if (grade.fade) {
+                const lift = Math.max(0, Math.min(0.2, grade.fade / 500));
+                videoFilters.push(`colorbalance=rs=${lift}:gs=${lift}:bs=${lift}:rm=${lift}:gm=${lift}:bm=${lift}:rh=${lift}:gh=${lift}:bh=${lift}`);
+            }
+        }
+        filters.push(`${videoFilters.join(",")}[v${index}]`);
         filters.push(`[${previous}][v${index}]overlay=0:0:eof_action=pass:enable='gte(t,${start})*lt(t,${end})'[o${index}]`);
         previous = `o${index}`;
     });
@@ -404,6 +470,46 @@ export function createMediaCacheRouter() {
             }
         }
         res.json({ ok: true, files, bytes, failed });
+    });
+
+    router.get("/lut/list", (_req: Request, res: Response) => {
+        try {
+            const directory = path.join(CONFIG_DIR, "luts");
+            if (!fs.existsSync(directory)) return void res.json({ ok: true, directory, items: [] });
+            const items = fs.readdirSync(directory)
+                .filter((name) => name.endsWith(".cube"))
+                .map((name) => {
+                    const file = path.join(directory, name);
+                    const content = fs.readFileSync(file, "utf8");
+                    const displayFile = path.join(directory, `${name.slice(0, -5)}.name`);
+                    const displayName = fs.existsSync(displayFile) ? fs.readFileSync(displayFile, "utf8").trim() : name;
+                    return { id: name.slice(0, -5), name: displayName || name, content };
+                })
+                .sort((a, b) => a.name.localeCompare(b.name));
+            res.json({ ok: true, directory, items });
+        } catch (error) {
+            res.status(500).json({ ok: false, error: error instanceof Error ? error.message : "读取 LUT 预设失败" });
+        }
+    });
+
+    router.post("/lut/save", (req: Request, res: Response) => {
+        try {
+            const requestedName = path.basename(String(req.body?.name || "custom.cube"));
+            const name = requestedName.toLowerCase().endsWith(".cube") ? requestedName : `${requestedName}.cube`;
+            const content = String(req.body?.content || "");
+            if (content.length > 8 * 1024 * 1024) return void res.status(413).json({ ok: false, error: "LUT 文件不能超过 8 MB" });
+            if (!/LUT_3D_SIZE\s+\d+/i.test(content)) return void res.status(422).json({ ok: false, error: "不是有效的 3D .cube LUT" });
+            const directory = path.join(CONFIG_DIR, "luts");
+            fs.mkdirSync(directory, { recursive: true });
+            const id = randomUUID();
+            const storedName = `${id}.cube`;
+            fs.writeFileSync(path.join(directory, storedName), content, "utf8");
+            const displayFile = path.join(directory, `${id}.name`);
+            fs.writeFileSync(displayFile, name, "utf8");
+            res.json({ ok: true, directory, item: { id, name, content } });
+        } catch (error) {
+            res.status(500).json({ ok: false, error: error instanceof Error ? error.message : "保存 LUT 预设失败" });
+        }
     });
 
     router.post("/project/select-directory", async (_req: Request, res: Response) => {
@@ -583,6 +689,14 @@ export function createMediaCacheRouter() {
                 await downloadTo(clip.url, temp);
                 tempFiles.push(temp);
                 files.push(temp);
+            }
+            for (const [index, clip] of clips.entries()) {
+                const grade = clip.colorGrade;
+                if (!grade?.lutText || (!grade.look?.startsWith("custom:") && !grade.look?.startsWith("file:"))) continue;
+                const lut = path.join(cacheDir, `${id}-${index}.cube`);
+                fs.writeFileSync(lut, grade.lutText, "utf8");
+                tempFiles.push(lut);
+                grade.lutPath = lut;
             }
             await new Promise<void>((resolve, reject) => {
                 const child = spawn(findFfmpeg(), exportArgs(files, clips, width, height, fps, duration, output), { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });

@@ -1,8 +1,8 @@
 import { useTranslation } from "react-i18next";
-import { Eye, EyeOff, Lock, Unlock, Volume2, VolumeX } from "lucide-react";
+import { Eye, EyeOff, Headphones, Lock, Unlock, Volume2, VolumeX } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import type { TimelineTrack } from "./types";
+import { isAudioTrackId, type TimelineTrack } from "./types";
 import { LevelMeter, type MeterLevel } from "./level-meter";
 
 type TrackHeaderProps = {
@@ -10,18 +10,20 @@ type TrackHeaderProps = {
     label?: string;
     hidden: boolean;
     muted: boolean;
+    solo: boolean;
     locked: boolean;
     selected?: boolean;
     onSelect: () => void;
     onToggle: () => void;
     onToggleMute: () => void;
+    onToggleSolo: () => void;
     onToggleLock: () => void;
     meter?: MeterLevel;
 };
 
-export function TrackHeader({ track, label, hidden, muted, locked, selected, onSelect, onToggle, onToggleMute, onToggleLock, meter }: TrackHeaderProps) {
+export function TrackHeader({ track, label, hidden, muted, solo, locked, selected, onSelect, onToggle, onToggleMute, onToggleSolo, onToggleLock, meter }: TrackHeaderProps) {
     const { t } = useTranslation();
-    const audio = track === "A1" || track === "A2";
+    const audio = isAudioTrackId(track);
 
     return (
         <div
@@ -62,6 +64,17 @@ export function TrackHeader({ track, label, hidden, muted, locked, selected, onS
                 }}
             >
                 {muted ? <VolumeX className="size-3" /> : <Volume2 className="size-3" />}
+            </button>
+            <button
+                type="button"
+                className={cn("editor-track-visibility", solo && "editor-track-solo-on")}
+                title={solo ? t("editor.rough.unsoloTrack") : t("editor.rough.soloTrack")}
+                onClick={(event) => {
+                    event.stopPropagation();
+                    onToggleSolo();
+                }}
+            >
+                <Headphones className="size-3" />
             </button>
             <button
                 type="button"

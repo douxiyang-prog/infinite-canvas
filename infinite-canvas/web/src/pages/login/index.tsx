@@ -1,7 +1,7 @@
 import { LogIn } from "lucide-react";
 import { useEffect, useState } from "react";
 import { App, Button, Form, Input } from "antd";
-import { Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 
 import { BrandLogo } from "@/components/layout/brand-logo";
@@ -87,6 +87,11 @@ export default function LoginPage() {
                         {t("login.submit")}
                     </Button>
                 </Form>
+                <div className="relative mt-5 text-center text-xs text-stone-500 dark:text-stone-400">
+                    <Link className="transition hover:text-stone-950 dark:hover:text-stone-100" to="/license">
+                        {t("license.entry")}
+                    </Link>
+                </div>
             </section>
             {nebulaBackground ? <LoginCalendarPanel /> : null}
         </main>

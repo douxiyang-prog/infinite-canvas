@@ -7,7 +7,7 @@ import { createPublicFileUrl } from "@/services/api/files";
 import { exportTimelineVideo, mediaCacheUrl, type TimelineExportClip } from "@/services/api/media-cache";
 
 import { saveBlobFile } from "./project-file";
-import type { ReviewItem, TimelineClip } from "./types";
+import { isAudioTrackId, type ReviewItem, type TimelineClip } from "./types";
 
 const TRACK_ORDER: Record<string, number> = { V1: 0, V2: 1, V3: 2 };
 
@@ -18,6 +18,7 @@ export function ExportVideoDialog({
     items,
     hiddenTracks,
     mutedTracks,
+    soloTracks,
     title,
     fps,
     inPoint,
@@ -29,6 +30,7 @@ export function ExportVideoDialog({
     items: ReviewItem[];
     hiddenTracks: string[];
     mutedTracks: string[];
+    soloTracks: string[];
     title: string;
     fps: number;
     inPoint?: number | null;
@@ -73,7 +75,13 @@ export function ExportVideoDialog({
         setProgress(t("editor.exportVideo.preparing"));
         try {
             const itemById = new Map(items.map((item) => [item.id, item]));
-            const selected = clips.filter((clip) => !hiddenTracks.includes(clip.track) && !(mutedTracks.includes(clip.track) && (clip.track === "A1" || clip.track === "A2"))).sort((a, b) => (TRACK_ORDER[a.track] ?? 10) - (TRACK_ORDER[b.track] ?? 10) || a.start - b.start);
+            const selected = clips
+                .filter((clip) => {
+                    if (hiddenTracks.includes(clip.track)) return false;
+                    if (!isAudioTrackId(clip.track)) return true;
+                    return (soloTracks.length === 0 || soloTracks.includes(clip.track)) && !mutedTracks.includes(clip.track);
+                })
+                .sort((a, b) => (TRACK_ORDER[a.track] ?? 10) - (TRACK_ORDER[b.track] ?? 10) || a.start - b.start);
             const publicUrls = new Map<string, string>();
             const exportClips: TimelineExportClip[] = [];
             for (const clip of selected) {
@@ -105,7 +113,7 @@ export function ExportVideoDialog({
                 exportClips.push({
                     source,
                     url,
-                    type: item.importKind === "audio" || clip.track === "A1" || clip.track === "A2" ? "audio" : item.importKind === "image" ? "image" : "video",
+                    type: item.importKind === "audio" || isAudioTrackId(clip.track) ? "audio" : item.importKind === "image" ? "image" : "video",
                     timelineStart: overlapStart - rangeStart,
                     duration: overlapEnd - overlapStart,
                     sourceIn: clip.inPoint / fps + (overlapStart - clipStart) * (clip.speed ?? 1),
@@ -113,6 +121,7 @@ export function ExportVideoDialog({
                     gainDb: clip.gainDb ?? 0,
                     fadeIn: Math.max(0, (clip.fadeIn ?? 0) / fps - (overlapStart - clipStart)),
                     fadeOut: Math.max(0, (clip.fadeOut ?? 0) / fps - (clipEnd - overlapEnd)),
+                    colorGrade: clip.colorGrade,
                 });
             }
             if (!exportClips.length) throw new Error(t("editor.exportVideo.noMedia"));

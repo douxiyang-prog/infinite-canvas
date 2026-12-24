@@ -1,7 +1,11 @@
-import type { TimelineClip } from "./types";
+import { isAudioTrackId, type AudioTrackId, type TimelineClip } from "./types";
+import { audioTrackIds } from "./audio-tracks";
 
 export function availableAudioTrack(clips: TimelineClip[], start: number, duration: number, lockedTracks: Set<string> = new Set()) {
-    return (["A1", "A2"] as const).find((track) => !lockedTracks.has(track) && !clips.some((clip) => clip.track === track && start < clip.start + clip.duration && start + duration > clip.start)) ?? null;
+    const candidates = audioTrackIds(clips);
+    const highest = candidates.length;
+    const free = candidates.find((track) => !lockedTracks.has(track) && !clips.some((clip) => clip.track === track && start < clip.start + clip.duration && start + duration > clip.start));
+    return free ?? (`A${highest + 1}` as AudioTrackId);
 }
 
 export function linkedClipIds(clips: TimelineClip[], ids: string[]) {
@@ -19,7 +23,7 @@ export function detachClipLink(clips: TimelineClip[], id: string) {
 export function linkedAudioClip(clips: TimelineClip[], clipId: string) {
     const selected = clips.find((clip) => clip.id === clipId);
     if (!selected?.linkId) return null;
-    return clips.find((clip) => clip.id !== selected.id && clip.linkId === selected.linkId && (clip.track === "A1" || clip.track === "A2")) ?? null;
+    return clips.find((clip) => clip.id !== selected.id && clip.linkId === selected.linkId && isAudioTrackId(clip.track)) ?? null;
 }
 
 export function clearOrphanedLinks(clips: TimelineClip[]) {

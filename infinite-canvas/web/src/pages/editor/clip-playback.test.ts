@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import { clipPreviewVolume, clipSourceFrameAt } from "./clip-playback";
+import { clipPreviewFilter, DEFAULT_COLOR_GRADE, hasColorGrade } from "./color-grade";
 import { availableAudioTrack, detachClipLink, linkedClipIds } from "./linked-clips";
 import { waveformClipPath } from "./waveform-render";
 import { meterLevelFromWaveform } from "./meter-level";
-import { isDragIntent, moveClipGroup, removeUnlockedClips, shiftClipsAfter } from "./timeline-selection";
+import { isDragIntent, moveClipGroup, removeUnlockedClips, rippleDeleteClips, shiftClipsAfter } from "./timeline-selection";
 import type { TimelineClip } from "./types";
 
 const base: TimelineClip = {
@@ -18,6 +19,17 @@ const base: TimelineClip = {
 };
 
 describe("clip playback effects", () => {
+    test("builds preview filters only for an edited color grade", () => {
+        assert.equal(hasColorGrade(DEFAULT_COLOR_GRADE), false);
+        assert.equal(clipPreviewFilter({ ...DEFAULT_COLOR_GRADE, exposure: 0.5 }).includes("brightness"), true);
+        assert.equal(hasColorGrade({ ...DEFAULT_COLOR_GRADE, exposure: 0.5 }), true);
+        assert.match(clipPreviewFilter({ ...DEFAULT_COLOR_GRADE, shadows: { x: 0.8, y: 0 } }), /sepia/);
+        assert.match(clipPreviewFilter({ ...DEFAULT_COLOR_GRADE, shadowsLevel: 50 }), /brightness/);
+        const cube = "LUT_3D_SIZE 2\n0 0 0\n0.1 0 0.2\n0 0.4 0\n0.2 0.6 0.3\n0.5 0.1 0\n0.7 0.2 0.4\n0.2 0.8 0.2\n1 1 1";
+        const withCube = clipPreviewFilter({ ...DEFAULT_COLOR_GRADE, look: "file:test", lutText: cube, lookIntensity: 100 });
+        assert.match(withCube, /sepia/);
+        assert.notEqual(withCube, clipPreviewFilter(DEFAULT_COLOR_GRADE));
+    });
     test("maps timeline frames through clip speed", () => {
         assert.equal(clipSourceFrameAt(base, 24), 48);
         assert.equal(clipSourceFrameAt(base, 48), 72);
@@ -70,6 +82,17 @@ describe("clip playback effects", () => {
         assert.equal(shifted[1].start, 24);
     });
 
+    test("ripple delete closes gaps after removed clips on the same track", () => {
+        const clips = [
+            { ...base, id: "removed", track: "V1" as const, start: 24, duration: 24 },
+            { ...base, id: "later", track: "V1" as const, start: 72, duration: 24 },
+            { ...base, id: "audio", track: "A1" as const, start: 72, duration: 24 },
+        ];
+        const next = rippleDeleteClips(clips, new Set(["removed"]), new Set());
+        assert.equal(next.find((clip) => clip.id === "later")?.start, 48);
+        assert.equal(next.find((clip) => clip.id === "audio")?.start, 72);
+    });
+
     test("links a video and its audio and detaches them together", () => {
         const video = { ...base, id: "video", linkId: "linked-1" };
         const audio = { ...base, id: "audio", track: "A1" as const, linkId: "linked-1" };
@@ -83,7 +106,8 @@ describe("clip playback effects", () => {
         const occupied = { ...base, id: "audio", track: "A1" as const };
         assert.equal(availableAudioTrack([occupied], 24, 24), "A2");
         assert.equal(availableAudioTrack([{ ...occupied, start: 100 }], 24, 24), "A1");
-        assert.equal(availableAudioTrack([], 24, 24, new Set(["A1", "A2"])), null);
+        assert.equal(availableAudioTrack([], 24, 24, new Set(["A1", "A2"])), "A3");
+        assert.equal(availableAudioTrack([{ ...occupied, track: "A1" }, { ...occupied, id: "audio-2", track: "A2" }], 24, 24), "A3");
     });
 
     test("maps a waveform to the clip source range", () => {

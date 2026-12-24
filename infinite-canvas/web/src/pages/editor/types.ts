@@ -40,10 +40,36 @@ export type ReviewNote = {
     createdAt: string;
 };
 
+export type VideoTrackId = "V1" | "V2" | "V3";
+export type AudioTrackId = `A${number}`;
+export type TimelineTrackId = VideoTrackId | AudioTrackId;
+export const isAudioTrackId = (track: string): track is AudioTrackId => /^A[1-9]\d*$/.test(track);
+export type EditorMode = "rough" | "color" | "review";
+
+export type ClipColorGrade = {
+    enabled: boolean;
+    look: string;
+    lookIntensity: number;
+    lutName?: string;
+    lutText?: string;
+    exposure: number;
+    contrast: number;
+    saturation: number;
+    temperature: number;
+    tint: number;
+    shadows: { x: number; y: number };
+    midtones: { x: number; y: number };
+    highlights: { x: number; y: number };
+    shadowsLevel: number;
+    midtonesLevel: number;
+    highlightsLevel: number;
+    fade: number;
+};
+
 export type TimelineClip = {
     id: string;
     itemId: string;
-    track: "V1" | "V2" | "V3" | "A1" | "A2";
+    track: TimelineTrackId;
     start: number;
     duration: number;
     inPoint: number;
@@ -54,6 +80,7 @@ export type TimelineClip = {
     gainDb?: number;
     fadeIn?: number;
     fadeOut?: number;
+    colorGrade?: ClipColorGrade;
     linkId?: string;
 };
 
@@ -66,11 +93,12 @@ export type TimelineSpec = {
 };
 
 export type TimelineTrack = {
-    id: "V1" | "V2" | "V3" | "A1" | "A2";
+    id: TimelineTrackId;
     kind: "video" | "audio";
     name?: string;
     visible: boolean;
     muted?: boolean;
+    solo?: boolean;
     locked?: boolean;
     groupId?: string;
 };
@@ -111,7 +139,7 @@ export type TimelineProject = {
     notes: ReviewNote[];
     approvals: Record<string, "pending" | "approved">;
     playhead: number;
-    mode: "review" | "rough";
+    mode: EditorMode;
     selectedItemId: string;
     items: ReviewItem[];
     timelineSpec?: TimelineSpec | null;

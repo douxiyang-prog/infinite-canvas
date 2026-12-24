@@ -15,6 +15,7 @@ import EditorPage from "@/pages/editor";
 import HomePage from "@/pages/home";
 import ImagePage from "@/pages/image";
 import LoginPage from "@/pages/login";
+import LicensePage from "@/pages/license";
 import LensComboDemoPage from "@/pages/lens-combo-demo";
 import NotFound from "@/pages/not-found";
 import PromptsPage from "@/pages/prompts";
@@ -26,6 +27,7 @@ import VideoPage from "@/pages/video";
 
 export const router = createBrowserRouter([
     { path: "/login", element: <LoginPage /> },
+    { path: "/license", element: <LicensePage /> },
     { path: "/lens-combo-demo", element: <LensComboDemoPage /> },
     {
         element: <RequireAuth />,

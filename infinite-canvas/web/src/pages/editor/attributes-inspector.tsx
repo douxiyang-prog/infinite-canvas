@@ -4,7 +4,7 @@ import { Clapperboard, Film, Image, Music2, RotateCcw } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { EDITOR_FPS, formatBytes, formatTimecode } from "./utils";
-import type { EditorTimeline, ReviewItem, TimelineClip, TimelineTrack } from "./types";
+import { isAudioTrackId, type EditorTimeline, type ReviewItem, type TimelineClip, type TimelineTrack } from "./types";
 
 type AttributesInspectorProps = {
     item: ReviewItem | null;
@@ -16,14 +16,14 @@ type AttributesInspectorProps = {
     };
     timeline?: EditorTimeline | null;
     approval: "pending" | "approved";
-    onUpdateClip?: (patch: Partial<Pick<TimelineClip, "speed" | "gainDb" | "fadeIn" | "fadeOut">>) => void;
+    onUpdateClip?: (patch: Partial<Pick<TimelineClip, "start" | "duration" | "inPoint" | "speed" | "gainDb" | "fadeIn" | "fadeOut" | "colorGrade">>) => void;
     onDetachAudio?: () => void;
     onFpsChange?: (fps: number) => void;
 };
 
 export function AttributesInspector({ item, clip, project, timeline, approval, onUpdateClip, onDetachAudio, onFpsChange }: AttributesInspectorProps) {
     const { t } = useTranslation();
-    const Icon = clip?.track === "A1" || clip?.track === "A2" ? Music2 : item?.importKind === "image" ? Image : item ? Film : Clapperboard;
+    const Icon = clip && isAudioTrackId(clip.track) ? Music2 : item?.importKind === "image" ? Image : item ? Film : Clapperboard;
 
     if (!clip) {
         return (
@@ -59,7 +59,7 @@ export function AttributesInspector({ item, clip, project, timeline, approval, o
             <div className="editor-inspector-hero">
                 <div className="editor-inspector-media">{item.url && item.importKind === "image" ? <img src={item.url} alt={item.title} /> : <Icon className="size-6" />}</div>
                 <div className="min-w-0">
-                    <div className="editor-inspector-eyebrow">{t(clip.track === "A1" || clip.track === "A2" ? "editor.inspector.audioClip" : "editor.inspector.videoClip")}</div>
+                    <div className="editor-inspector-eyebrow">{t(isAudioTrackId(clip.track) ? "editor.inspector.audioClip" : "editor.inspector.videoClip")}</div>
                     <div className="truncate text-sm font-semibold">{item.title}</div>
                     <div className="mt-1 truncate text-[11px] text-[var(--editor-text-faint)]">
                         {item.eps} · {item.shot}
@@ -70,9 +70,9 @@ export function AttributesInspector({ item, clip, project, timeline, approval, o
 
             <InspectorSection title={t("editor.inspector.timing")}>
                 <InspectorRow label={t("editor.attributes.track")} value={clip.track} />
-                <InspectorRow label={t("editor.attributes.position")} value={formatTimecode(clip.start / project.fps, project.fps)} mono />
-                <InspectorRow label={t("editor.attributes.duration")} value={formatTimecode(clip.duration / project.fps, project.fps)} mono />
-                <InspectorRow label={t("editor.attributes.inPoint")} value={formatTimecode(clip.inPoint / project.fps, project.fps)} mono />
+                <InspectorNumber label={t("editor.attributes.position")} value={clip.start / project.fps} min={0} max={86400} step={1 / project.fps} suffix="s" precision={3} onChange={(value) => onUpdateClip?.({ start: Math.round(value * project.fps) })} />
+                <InspectorNumber label={t("editor.attributes.duration")} value={clip.duration / project.fps} min={1 / project.fps} max={86400} step={1 / project.fps} suffix="s" precision={3} onChange={(value) => onUpdateClip?.({ duration: Math.max(1, Math.round(value * project.fps)) })} />
+                <InspectorNumber label={t("editor.attributes.inPoint")} value={clip.inPoint / project.fps} min={0} max={86400} step={1 / project.fps} suffix="s" precision={3} onChange={(value) => onUpdateClip?.({ inPoint: Math.max(0, Math.round(value * project.fps)) })} />
             </InspectorSection>
 
             <InspectorSection title={t("editor.inspector.media")}>
@@ -130,18 +130,18 @@ function InspectorSection({ title, reset, onReset, children }: { title: string; 
     );
 }
 
-function InspectorNumber({ label, value, min, max, step, suffix, onChange }: { label: string; value: number; min: number; max: number; step: number; suffix: string; onChange: (value: number) => void }) {
+function InspectorNumber({ label, value, min, max, step, suffix, precision = 2, onChange }: { label: string; value: number; min: number; max: number; step: number; suffix: string; precision?: number; onChange: (value: number) => void }) {
     return (
         <div className="editor-inspector-row items-center">
             <span>{label}</span>
             <InputNumber
                 className="editor-inspector-number"
                 size="small"
-                value={Number.isFinite(value) ? Number(value.toFixed(2)) : min}
+                value={Number.isFinite(value) ? Number(value.toFixed(precision)) : min}
                 min={min}
                 max={max}
                 step={step}
-                precision={2}
+                precision={precision}
                 addonAfter={suffix}
                 onChange={(next) => {
                     if (next === null || !Number.isFinite(Number(next))) return;

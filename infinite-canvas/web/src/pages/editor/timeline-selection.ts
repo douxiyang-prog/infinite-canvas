@@ -1,5 +1,5 @@
 import { clearOrphanedLinks } from "./linked-clips";
-import type { TimelineClip } from "./types";
+import { isAudioTrackId, type TimelineClip } from "./types";
 
 export type MarqueeRange = {
     startFrame: number;
@@ -25,10 +25,10 @@ export function moveClipGroup(clips: TimelineClip[], origins: Map<string, Timeli
         if (!origin) return clip;
         let track = origin.track;
         if (rowDelta) {
-            const audio = origin.track === "A1" || origin.track === "A2";
+            const audio = isAudioTrackId(origin.track);
             const nextRow = Math.max(0, Math.min(trackRows.length - 1, trackRows.indexOf(origin.track) + rowDelta));
             const nextTrack = trackRows[nextRow];
-            if (nextTrack && (nextTrack === "A1" || nextTrack === "A2") === audio) track = nextTrack as TimelineClip["track"];
+            if (nextTrack && isAudioTrackId(nextTrack) === audio) track = nextTrack as TimelineClip["track"];
         }
         return { ...clip, start: origin.start + delta, track };
     });
@@ -40,6 +40,18 @@ export function shiftClipsAfter(clips: TimelineClip[], atFrame: number, delta: n
 
 export function removeUnlockedClips(clips: TimelineClip[], clipIds: Set<string>, lockedTracks: Set<string>) {
     return clearOrphanedLinks(clips.filter((clip) => !clipIds.has(clip.id) || lockedTracks.has(clip.track)));
+}
+
+export function rippleDeleteClips(clips: TimelineClip[], clipIds: Set<string>, lockedTracks: Set<string>) {
+    const removed = clips.filter((clip) => clipIds.has(clip.id) && !lockedTracks.has(clip.track));
+    const remaining = clips.filter((clip) => !clipIds.has(clip.id) || lockedTracks.has(clip.track));
+    return clearOrphanedLinks(
+        remaining.map((clip) => {
+            if (lockedTracks.has(clip.track)) return clip;
+            const shift = removed.filter((item) => item.track === clip.track && item.start <= clip.start).reduce((total, item) => total + item.duration, 0);
+            return shift ? { ...clip, start: Math.max(0, clip.start - shift) } : clip;
+        }),
+    );
 }
 
 export function clipsBefore(clips: TimelineClip[], frame: number) {

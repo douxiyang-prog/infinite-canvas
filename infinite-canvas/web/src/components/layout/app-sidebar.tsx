@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { PanelLeftClose, PanelLeftOpen, Scale } from "lucide-react";
 import { Tooltip } from "antd";
 import { Link, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -116,6 +116,17 @@ export function AppSidebar() {
             </nav>
 
             <div className="shrink-0 border-t border-stone-200 p-2 dark:border-stone-800">
+                <Link
+                    to="/license"
+                    className={cn(
+                        "mb-1 flex h-10 items-center rounded-lg text-sm text-stone-500 transition-colors hover:bg-stone-100 hover:text-stone-950 dark:text-stone-400 dark:hover:bg-stone-800 dark:hover:text-stone-100",
+                        isCollapsed ? "justify-center px-0" : "gap-3 px-3",
+                    )}
+                    title={isCollapsed ? t("license.entry") : undefined}
+                >
+                    <Scale className="size-4" />
+                    {isCollapsed ? null : <span className="truncate">{t("license.entry")}</span>}
+                </Link>
                 <Tooltip title={toggleLabel} placement="right" mouseEnterDelay={0.25}>
                     <button
                         type="button"

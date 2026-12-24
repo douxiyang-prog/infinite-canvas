@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { useQuery } from "@tanstack/react-query";
 import { App, Button, Empty, Input, Modal, Progress, Segmented, Select, Spin } from "antd";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, ChevronRight, Copy, Download, FolderOpen, MonitorPlay, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Pencil, Plus, RefreshCw, Save, Trash2, Upload } from "lucide-react";
+import { ChevronDown, ChevronRight, Copy, Download, FolderOpen, MonitorPlay, PanelBottomClose, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Pencil, Plus, RefreshCw, Save, Trash2, Upload } from "lucide-react";
 import { nanoid } from "nanoid";
 
 import { CgtwConnect, CGTW_SESSION_KEY } from "@/components/cgtw/cgtw-connect";
@@ -19,7 +19,10 @@ import { useEditorSessionStore } from "@/stores/use-editor-session-store";
 import { useCgtwStore } from "@/stores/use-cgtw-store";
 
 import { RoughCut, type RoughCutHandle } from "./rough-cut";
+import { audioTrackIds } from "./audio-tracks";
+import { executeEditorAgentCommand } from "./editor-agent-commands";
 import { AttributesInspector } from "./attributes-inspector";
+import { ColorGradeInspector } from "./color-grade-inspector";
 import { buildFcpXml, parseFcpXml } from "./fcp-xml";
 import { openXmlFile, saveXmlFile } from "./fcp-io";
 import { chooseProjectDirectory, decodeProjectFile, encodeProjectFile, openProjectFile, PROJECT_FILE_EXTENSION, saveProjectFile, saveProjectToDirectory, type ProjectDirectoryHandle, type ProjectFileHandle } from "./project-file";
@@ -29,7 +32,7 @@ import { ProjectFileDialog } from "./project-file-dialog";
 import { ShotVersions, VersionPickerDialog, type ShotVersion } from "./shot-versions";
 import { EditorSubmitDialog } from "./submit-dialog";
 import { EDITOR_FPS, fetchEpisodeTasks, formatBytes, formatTimecode, groupByShot, mapLimit, mergeReviewItems, withCgtwFilePaths } from "./utils";
-import type { EditorProjectMeta, EditorTimeline, MediaGroup, ReviewItem, ReviewNote, TimelineClip, TimelineProject, TimelineSpec, TimelineTrack } from "./types";
+import { isAudioTrackId, type EditorProjectMeta, type EditorTimeline, type MediaGroup, type ReviewItem, type ReviewNote, type TimelineClip, type TimelineProject, type TimelineSpec, type TimelineTrack } from "./types";
 
 type EpisodeState = { tasks?: CgtwTask[]; loading: boolean; expanded: boolean };
 type ProjectMeta = EditorProjectMeta;
@@ -72,8 +75,9 @@ export default function EditorPage() {
         return Number.isFinite(value) && value >= 180 && value <= 440 ? value : 224;
     });
     const [sidebarOpen, setSidebarOpen] = useState(() => localStorage.getItem(SIDEBAR_OPEN_KEY) !== "0");
-    const [mode, setMode] = useState<"review" | "rough">("review");
+    const [mode, setMode] = useState<"rough" | "color" | "review">("rough");
     const [attributesOpen, setAttributesOpen] = useState(true);
+    const [timelineHidden, setTimelineHidden] = useState(false);
     const [rightTab, setRightTab] = useState<"attributes" | "notes" | "cache">("attributes");
     const [selectedClip, setSelectedClip] = useState<TimelineClip | null>(null);
     const [approvals, setApprovals] = useState<Record<string, "pending" | "approved">>({});
@@ -211,7 +215,7 @@ export default function EditorPage() {
     }, [items]);
 
     const trackLabels = useMemo(() => {
-        const labels: Partial<Record<"V1" | "V2" | "V3" | "A1" | "A2", string>> = {};
+        const labels: Partial<Record<TimelineTrack["id"], string>> = {};
         for (const group of mediaGroups) {
             if (group.track) labels[group.track] = group.name;
         }
@@ -802,6 +806,7 @@ export default function EditorPage() {
             playerRef.current?.setState(session.clips, session.playhead);
             playerRef.current?.setHiddenTracks(session.hiddenTracks);
             playerRef.current?.setMutedTracks(session.mutedTracks);
+            playerRef.current?.setSoloTracks(session.soloTracks);
             playerRef.current?.setLockedTracks(session.lockedTracks);
             window.setTimeout(() => {
                 hydratingRef.current = false;
@@ -830,7 +835,7 @@ export default function EditorPage() {
         setExpandedGroups(new Set());
         setNotes(value.notes || []);
         setApprovals(value.approvals || {});
-        setMode(value.mode || "review");
+        setMode(value.mode || "rough");
         setCurrentId(value.selectedItemId || "");
         const savedTimelines = Array.isArray(value.timelines) ? value.timelines : [{ id: nanoid(), name: t("editor.local.timeline", { n: 1 }), clips: value.clips || [], playhead: value.playhead || 0 }];
         const activeId = value.activeTimelineId && savedTimelines.some((timeline) => timeline.id === value.activeTimelineId) ? value.activeTimelineId : (savedTimelines[0]?.id ?? "");
@@ -846,6 +851,7 @@ export default function EditorPage() {
             if (value.tracks?.length) {
                 playerRef.current?.setHiddenTracks(value.tracks.filter((track) => !track.visible).map((track) => track.id));
                 playerRef.current?.setMutedTracks(value.tracks.filter((track) => track.muted).map((track) => track.id));
+                playerRef.current?.setSoloTracks(value.tracks.filter((track) => track.solo).map((track) => track.id));
                 playerRef.current?.setLockedTracks(value.tracks.filter((track) => track.locked).map((track) => track.id));
             }
             window.setTimeout(() => {
@@ -864,10 +870,11 @@ export default function EditorPage() {
         const playhead = playerRef.current?.getPlayhead() ?? 0;
         const hidden = new Set(playerRef.current?.getHiddenTracks() ?? []);
         const muted = new Set(playerRef.current?.getMutedTracks() ?? []);
+        const solo = new Set(playerRef.current?.getSoloTracks() ?? []);
         const locked = new Set(playerRef.current?.getLockedTracks() ?? []);
-        const tracks: TimelineTrack[] = (["V3", "V2", "V1", "A1", "A2"] as const).map((id) => {
+        const tracks: TimelineTrack[] = (["V3", "V2", "V1", ...audioTrackIds(clips)] as TimelineTrack["id"][]).map((id) => {
             const group = mediaGroups.find((entry) => entry.track === id);
-            return { id, kind: id === "A1" || id === "A2" ? "audio" : "video", visible: !hidden.has(id), muted: muted.has(id), locked: locked.has(id), name: group?.name, groupId: group?.id };
+            return { id, kind: isAudioTrackId(id) ? "audio" : "video", visible: !hidden.has(id), muted: muted.has(id), solo: solo.has(id), locked: locked.has(id), name: group?.name, groupId: group?.id };
         });
         const inOut = playerRef.current?.getInOut() ?? { in: null, out: null };
         const savedTimelines = timelines.map((timeline) => (timeline.id === activeTimelineId ? { ...timeline, clips, playhead, inPoint: inOut.in, outPoint: inOut.out } : timeline));
@@ -1073,6 +1080,7 @@ export default function EditorPage() {
             playhead: player.getPlayhead(),
             hiddenTracks: player.getHiddenTracks(),
             mutedTracks: player.getMutedTracks(),
+            soloTracks: player.getSoloTracks(),
             lockedTracks: player.getLockedTracks(),
             fps: editorFps,
         });
@@ -1405,98 +1413,19 @@ export default function EditorPage() {
                     groupId: item.groupId || "",
                 })),
             },
-            capabilities: ["state", "seek", "select", "insert_gap", "select_clips", "move_clip", "trim_clip", "split", "delete_clips", "insert_media", "undo", "redo", "set_in_out", "clear_in_out"],
+            capabilities: ["state", "get_frame", "seek", "select", "insert_gap", "select_clips", "move_clip", "trim_clip", "split", "delete_clips", "insert_media", "undo", "redo", "set_in_out", "clear_in_out"],
         };
     };
     const editorAgentStateRef = useRef(buildEditorAgentState);
     editorAgentStateRef.current = buildEditorAgentState;
 
-    const executeEditorAgentCommand = async (command: EditorAgentCommand) => {
+    const executeEditorCommand = async (command: EditorAgentCommand) => {
         const player = playerRef.current;
         if (!player) throw new Error("剪辑台尚未就绪");
-        if (command.type === "seek") {
-            const frame = Number(command.payload.frame);
-            const seconds = Number(command.payload.seconds);
-            if (Number.isFinite(frame)) player.seekSeconds(frame / editorFps);
-            else if (Number.isFinite(seconds)) player.seekSeconds(seconds);
-            else throw new Error("缺少 seconds 或 frame");
-            return { action: "seek", seconds: Number.isFinite(frame) ? frame / editorFps : seconds };
-        }
-        if (command.type === "select") {
-            const mode = String(command.payload.mode || "");
-            const count = mode === "all" ? player.selectAll() : mode === "before" ? player.selectBefore() : mode === "after" ? player.selectAfter() : -1;
-            if (count < 0) throw new Error("选择模式不正确");
-            return { action: "select", mode, count };
-        }
-        if (command.type === "insert_gap") {
-            const seconds = Number(command.payload.seconds);
-            if (!Number.isFinite(seconds) || seconds <= 0) throw new Error("seconds 必须是正数");
-            const count = player.insertGap(seconds);
-            return { action: "insert_gap", seconds, shifted: count };
-        }
-        if (command.type === "select_clips") {
-            const clipIds = Array.isArray(command.payload.clipIds) ? command.payload.clipIds.map(String) : [];
-            const time = Number(command.payload.time);
-            const track = command.payload.track ? String(command.payload.track) : undefined;
-            const additive = Boolean(command.payload.additive);
-            const count = Number.isFinite(time) ? player.selectClipsAt(time, track, additive) : player.selectClips(clipIds, additive);
-            return { action: "select_clips", count, selection: player.getSelection() };
-        }
-        if (command.type === "move_clip") {
-            const clipIds = Array.isArray(command.payload.clipIds) ? command.payload.clipIds.map(String) : [];
-            const to = Number(command.payload.to);
-            const offset = Number(command.payload.offset);
-            const track = command.payload.track ? String(command.payload.track) : undefined;
-            const moved = player.moveClips(clipIds, {
-                toSeconds: Number.isFinite(to) ? to : undefined,
-                offsetSeconds: Number.isFinite(offset) ? offset : undefined,
-                track,
-            });
-            return { action: "move_clip", moved };
-        }
-        if (command.type === "trim_clip") {
-            const inPoint = Number(command.payload.inPoint);
-            const duration = Number(command.payload.duration);
-            const result = player.trimClip(command.payload.clipId ? String(command.payload.clipId) : undefined, {
-                inPointSeconds: Number.isFinite(inPoint) ? inPoint : undefined,
-                durationSeconds: Number.isFinite(duration) ? duration : undefined,
-            });
-            return { action: "trim_clip", ...result };
-        }
-        if (command.type === "split") return { action: "split", clipId: player.splitAtPlayhead() };
-        if (command.type === "delete_clips") {
-            const clipIds = Array.isArray(command.payload.clipIds) ? command.payload.clipIds.map(String) : [];
-            return { action: "delete_clips", deleted: player.deleteClips(clipIds) };
-        }
-        if (command.type === "insert_media") {
-            const itemId = String(command.payload.itemId || "");
-            if (!itemId) throw new Error("缺少 itemId");
-            const at = Number(command.payload.at);
-            const result = await player.insertMedia(itemId, {
-                atSeconds: Number.isFinite(at) ? at : undefined,
-                track: command.payload.track ? String(command.payload.track) : undefined,
-            });
-            return { action: "insert_media", ...result };
-        }
-        if (command.type === "undo") return { action: "undo", done: player.undo() };
-        if (command.type === "redo") return { action: "redo", done: player.redo() };
-        if (command.type === "set_in_out") {
-            const inSeconds = Number(command.payload.in);
-            const outSeconds = Number(command.payload.out);
-            const current = player.getInOut();
-            const nextIn = Number.isFinite(inSeconds) ? Math.round(inSeconds * editorFps) : current.in;
-            const nextOut = Number.isFinite(outSeconds) ? Math.round(outSeconds * editorFps) : current.out;
-            player.setInOut(nextIn, nextOut);
-            return { action: "set_in_out", in: nextIn === null ? null : nextIn / editorFps, out: nextOut === null ? null : nextOut / editorFps };
-        }
-        if (command.type === "clear_in_out") {
-            player.setInOut(null, null);
-            return { action: "clear_in_out" };
-        }
-        throw new Error("不支持的剪辑台指令");
+        return executeEditorAgentCommand(command, player, editorFps);
     };
-    const executeEditorAgentCommandRef = useRef(executeEditorAgentCommand);
-    executeEditorAgentCommandRef.current = executeEditorAgentCommand;
+    const executeEditorAgentCommandRef = useRef(executeEditorCommand);
+    executeEditorAgentCommandRef.current = executeEditorCommand;
 
     useEffect(() => {
         if (!agentUrl || !agentToken) return;
@@ -1612,13 +1541,27 @@ export default function EditorPage() {
             </div>
             <div className="ml-auto flex flex-wrap items-center gap-2">
                 <div className="editor-mode-switch">
-                    <button type="button" className={cn(mode === "review" && "is-active")} onClick={() => setMode("review")}>
-                        {t("editor.modes.review")}
-                    </button>
                     <button type="button" className={cn(mode === "rough" && "is-active")} onClick={() => setMode("rough")}>
                         {t("editor.modes.rough")}
                     </button>
+                    <button type="button" className={cn(mode === "color" && "is-active")} onClick={() => setMode("color")}>
+                        {t("editor.modes.color")}
+                    </button>
+                    <button type="button" className={cn(mode === "review" && "is-active")} onClick={() => setMode("review")}>
+                        {t("editor.modes.review")}
+                    </button>
                 </div>
+                {mode === "color" ? (
+                    <button
+                        type="button"
+                        className="editor-header-button"
+                        title={t(timelineHidden ? "editor.showTimeline" : "editor.hideTimeline")}
+                        onClick={() => setTimelineHidden((hidden) => !hidden)}
+                    >
+                        {timelineHidden ? <PanelBottomOpen className="size-3.5" /> : <PanelBottomClose className="size-3.5" />}
+                        {t(timelineHidden ? "editor.showTimeline" : "editor.hideTimeline")}
+                    </button>
+                ) : null}
                 <button type="button" className="editor-header-button editor-header-button-primary" disabled={!project} onClick={() => setExportOpen(true)}>
                     <Download className="size-3.5" /> {t("editor.exportVideo.button")}
                 </button>
@@ -2022,6 +1965,7 @@ export default function EditorPage() {
                     <RoughCut
                         ref={playerRef}
                         mode={mode}
+                        timelineHidden={mode === "color" && timelineHidden}
                         fps={editorFps}
                         items={items}
                         selectedItemId={currentId}
@@ -2040,37 +1984,50 @@ export default function EditorPage() {
                     />
                 </section>
 
-                {attributesOpen ? (
+                {attributesOpen && !(mode === "color" && timelineHidden) ? (
                     <aside className="editor-panel relative flex w-80 shrink-0 flex-col border-l">
-                        <div className="editor-inspector-tabs">
-                            {(
-                                [
-                                    ["attributes", t("editor.attributes.tabsAttributes")],
-                                    ["notes", t("editor.notes")],
-                                    ["cache", t("editor.attributes.tabsCache")],
-                                ] as const
-                            ).map(([tab, label]) => (
-                                <button key={tab} type="button" className={cn("editor-inspector-tab", rightTab === tab && "is-active")} onClick={() => setRightTab(tab)}>
-                                    {label}
-                                </button>
-                            ))}
-                            {rightTab === "notes" ? <span className="text-[10px] text-stone-400">{currentNotes.length}</span> : null}
-                        </div>
-                        <ShotVersions
-                            item={detailItem}
-                            onPick={(version) => {
-                                if (detailItem) void importShotVersion(detailItem, version, "pool");
-                            }}
-                        />
+                        {mode !== "color" ? (
+                            <>
+                                <div className="editor-inspector-tabs">
+                                    {(
+                                        [
+                                            ["attributes", t("editor.attributes.tabsAttributes")],
+                                            ["notes", t("editor.notes")],
+                                            ["cache", t("editor.attributes.tabsCache")],
+                                        ] as const
+                                    ).map(([tab, label]) => (
+                                        <button key={tab} type="button" className={cn("editor-inspector-tab", rightTab === tab && "is-active")} onClick={() => setRightTab(tab)}>
+                                            {label}
+                                        </button>
+                                    ))}
+                                    {rightTab === "notes" ? <span className="text-[10px] text-stone-400">{currentNotes.length}</span> : null}
+                                </div>
+                                <ShotVersions
+                                    item={detailItem}
+                                    onPick={(version) => {
+                                        if (detailItem) void importShotVersion(detailItem, version, "pool");
+                                    }}
+                                />
+                            </>
+                        ) : null}
                         <div className="min-h-0 flex-1 overflow-auto">
-                            {rightTab === "attributes" ? (
+                            {mode === "color" ? (
+                                <ColorGradeInspector
+                                    clip={selectedClip}
+                                    onChange={(colorGrade) => {
+                                        if (!selectedClip) return;
+                                        playerRef.current?.updateClip(selectedClip.id, { colorGrade });
+                                        setSelectedClip((current) => (current ? { ...current, colorGrade } : current));
+                                    }}
+                                />
+                            ) : rightTab === "attributes" ? (
                                 <AttributesInspector
                                     item={selectedClip ? detailItem : null}
                                     clip={selectedClip}
                                     project={{
                                         title: project?.title || t("editor.project.untitled"),
                                         fps: editorFps,
-                                        tracks: ["V1", "V2", "V3", "A1", "A2"].map((id) => ({ id: id as TimelineTrack["id"], kind: id === "A1" || id === "A2" ? "audio" : "video", visible: true })),
+                                        tracks: (["V1", "V2", "V3", "A1", "A2"] as TimelineTrack["id"][]).map((id) => ({ id, kind: isAudioTrackId(id) ? "audio" : "video", visible: true })),
                                     }}
                                     timeline={activeTimeline}
                                     approval={detailApproval}
@@ -2215,6 +2172,7 @@ export default function EditorPage() {
                 items={items}
                 hiddenTracks={playerRef.current?.getHiddenTracks() ?? []}
                 mutedTracks={playerRef.current?.getMutedTracks() ?? []}
+                soloTracks={playerRef.current?.getSoloTracks() ?? []}
                 title={timelines.find((timeline) => timeline.id === activeTimelineId)?.name || project?.title || t("editor.project.untitled")}
                 inPoint={playerRef.current?.getInOut().in ?? null}
                 outPoint={playerRef.current?.getInOut().out ?? null}

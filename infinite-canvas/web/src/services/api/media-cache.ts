@@ -1,5 +1,6 @@
 import { useAgentStore } from "@/stores/use-agent-store";
 import type { WaveformData } from "@/pages/editor/waveform-render";
+import type { ClipColorGrade } from "@/pages/editor/types";
 
 const params = (values: Record<string, string | number>) => new URLSearchParams(Object.entries(values).map(([key, value]) => [key, String(value)])).toString();
 
@@ -76,6 +77,7 @@ export type TimelineExportClip = {
     gainDb?: number;
     fadeIn?: number;
     fadeOut?: number;
+    colorGrade?: ClipColorGrade;
 };
 
 export async function exportTimelineVideo(input: { clips: TimelineExportClip[]; width: number; height: number; fps: number; duration: number; format: "mp4" | "mov"; name: string }) {
@@ -184,4 +186,27 @@ export async function setAgentMediaCacheDirectory(directory: string) {
     const data = (await response.json().catch(() => null)) as { ok?: boolean; directory?: string; error?: string } | null;
     if (!response.ok || !data?.ok) throw new Error(data?.error || "设置缓存目录失败");
     return data.directory || "";
+}
+
+export type SavedLutPreset = { id: string; name: string; content: string };
+
+export async function listAgentLuts() {
+    const { base, token } = agentConnection();
+    const response = await fetch(`${base}/lut/list`, { headers: { "x-canvas-agent-token": token } });
+    const data = (await response.json().catch(() => null)) as { ok?: boolean; directory?: string; items?: SavedLutPreset[]; error?: string } | null;
+    if (!response.ok || !data?.ok) throw new Error(data?.error || "读取 LUT 预设失败");
+    return { directory: data.directory || "", items: Array.isArray(data.items) ? data.items : [] };
+}
+
+export async function saveAgentLut(name: string, content: string) {
+    const { base, token } = agentConnection();
+    const response = await fetch(`${base}/lut/save`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-canvas-agent-token": token },
+        body: JSON.stringify({ name, content }),
+        signal: AbortSignal.timeout(20_000),
+    });
+    const data = (await response.json().catch(() => null)) as { ok?: boolean; directory?: string; item?: SavedLutPreset; error?: string } | null;
+    if (!response.ok || !data?.ok || !data.item) throw new Error(data?.error || "保存 LUT 预设失败");
+    return { directory: data.directory || "", item: data.item };
 }

@@ -480,6 +480,11 @@
         color: #ef4444;
     }
 
+    .editor-track-solo-on {
+        background: rgba(242, 181, 29, 0.16);
+        color: var(--editor-playhead);
+    }
+
     .editor-master-meter {
         position: relative;
         z-index: 1;
@@ -495,6 +500,260 @@
         background: rgba(5, 5, 5, 0.82);
         padding: 5px 4px 3px;
         box-shadow: 0 2px 10px rgba(0, 0, 0, 0.38);
+    }
+
+    .editor-grade-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding-bottom: 10px;
+        border-bottom: 1px solid var(--editor-stroke);
+    }
+
+    .editor-grade-title {
+        color: var(--editor-text);
+        font-size: 12px;
+        font-weight: 600;
+    }
+
+    .editor-grade-wheels {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px;
+        padding: 14px 0 10px;
+    }
+
+    .editor-color-wheel-wrap {
+        display: flex;
+        min-width: 0;
+        flex-direction: column;
+        align-items: center;
+        gap: 5px;
+    }
+
+    .editor-color-wheel {
+        position: relative;
+        width: min(78px, 100%);
+        aspect-ratio: 1;
+        touch-action: none;
+        border: 3px solid transparent;
+        border-radius: 50%;
+        background:
+            linear-gradient(#17171a, #17171a) padding-box,
+            conic-gradient(#ff3737, #fff34c, #37de5c, #36e6e6, #405cff, #ec45dc, #ff3737) border-box;
+        cursor: crosshair;
+    }
+
+    .editor-color-wheel::before,
+    .editor-color-wheel::after {
+        position: absolute;
+        content: "";
+        background: rgba(255, 255, 255, 0.1);
+    }
+
+    .editor-color-wheel::before {
+        top: 8px;
+        bottom: 8px;
+        left: 50%;
+        width: 1px;
+    }
+
+    .editor-color-wheel::after {
+        top: 50%;
+        right: 8px;
+        left: 8px;
+        height: 1px;
+    }
+
+    .editor-color-wheel-puck {
+        position: absolute;
+        z-index: 2;
+        width: 10px;
+        height: 10px;
+        transform: translate(-50%, -50%);
+        border: 1px solid rgba(0, 0, 0, 0.7);
+        border-radius: 50%;
+        background: #fff;
+        box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.3);
+    }
+
+    .editor-color-wheel-level {
+        width: 100%;
+        height: 3px;
+        accent-color: #aeb8c8;
+    }
+
+    .editor-color-wheel-label {
+        max-width: 100%;
+        overflow: hidden;
+        color: var(--editor-text-dim);
+        font-size: 10px;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .editor-grade-controls {
+        padding-top: 8px;
+        border-top: 1px solid var(--editor-stroke);
+    }
+
+    .editor-grade-slider-row {
+        display: grid;
+        grid-template-columns: 58px minmax(80px, 1fr) 34px;
+        align-items: center;
+        gap: 8px;
+        min-height: 31px;
+        color: var(--editor-text-dim);
+        font-size: 10.5px;
+    }
+
+    .editor-grade-slider-row input {
+        min-width: 0;
+        height: 3px;
+        accent-color: #7a68d9;
+    }
+
+    .editor-grade-slider-row output {
+        color: var(--editor-text);
+        font-variant-numeric: tabular-nums;
+        text-align: right;
+    }
+
+    .editor-grade-look {
+        display: grid;
+        grid-template-columns: 52px 1fr;
+        align-items: center;
+        gap: 8px;
+        margin-top: 8px;
+        padding-top: 10px;
+        border-top: 1px solid var(--editor-stroke);
+        color: var(--editor-text-dim);
+        font-size: 10.5px;
+    }
+
+    .editor-color-bottom-panel {
+        height: 20rem;
+        flex-shrink: 0;
+        overflow: hidden;
+        border-top: 1px solid var(--editor-stroke);
+        background: var(--editor-panel);
+    }
+
+    .editor-grade-horizontal {
+        position: relative;
+        display: flex;
+        height: 100%;
+        overflow-x: auto;
+        padding: 38px 18px 14px;
+    }
+
+    .editor-grade-horizontal .editor-grade-header {
+        position: absolute;
+        top: 8px;
+        right: 18px;
+        left: 18px;
+        height: 25px;
+        align-items: center;
+        border-bottom: 0;
+        padding: 0;
+    }
+
+    .editor-grade-horizontal .editor-grade-wheels {
+        align-items: center;
+        height: 100%;
+        padding: 0;
+    }
+
+    .editor-grade-horizontal .editor-color-wheel {
+        width: min(150px, 100%);
+    }
+
+    .editor-grade-horizontal .editor-grade-wheels-module:only-of-type .editor-color-wheel {
+        width: min(190px, 28vw);
+    }
+
+    .editor-grade-horizontal .editor-grade-look-module:only-of-type .editor-grade-look {
+        max-width: 720px;
+        margin-inline: auto;
+    }
+
+    .editor-grade-horizontal .editor-grade-controls:only-of-type {
+        max-width: none;
+    }
+
+    .editor-grade-horizontal .editor-grade-controls {
+        min-width: 300px;
+        flex: 1;
+        padding: 12px 18px 0;
+        border-top: 0;
+    }
+
+    .editor-grade-horizontal .editor-grade-look {
+        width: 100%;
+        padding-top: 12px;
+        border-top: 0;
+    }
+
+    .editor-grade-lut-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+        margin-top: 6px;
+    }
+
+    .editor-grade-lut-actions button {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        border: 1px solid var(--editor-stroke);
+        border-radius: 4px;
+        padding: 4px 7px;
+        background: var(--editor-raised);
+        color: var(--editor-text-dim);
+        font-size: 10px;
+    }
+
+    .editor-grade-lut-actions button:disabled {
+        opacity: 0.4;
+    }
+
+    .editor-grade-horizontal .editor-grade-wheels-module,
+    .editor-grade-horizontal .editor-grade-look-module {
+        flex-shrink: 0;
+    }
+
+    .editor-grade-module-actions {
+        position: absolute;
+        top: 9px;
+        left: 150px;
+        z-index: 3;
+        display: flex;
+        gap: 4px;
+    }
+
+    .editor-grade-module-actions button {
+        border: 1px solid var(--editor-stroke);
+        border-radius: 4px;
+        padding: 2px 6px;
+        background: var(--editor-raised);
+        color: var(--editor-text-dim);
+        font-size: 9px;
+    }
+
+    .editor-grade-module-actions button.is-hidden {
+        opacity: 0.42;
+        text-decoration: line-through;
+    }
+
+    .editor-grade-splitter {
+        width: 5px;
+        flex: 0 0 5px;
+        cursor: col-resize;
+        background: var(--editor-stroke);
+    }
+
+    .editor-grade-splitter:hover {
+        background: var(--editor-playhead);
     }
 
     .editor-program-monitor {

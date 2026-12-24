@@ -7,6 +7,7 @@ import { buildCanvasToolRequest, fitAttachmentNodeSize } from "./operations.js";
 import type { ToolName } from "./schemas.js";
 import { compactCanvasState, compactNode, isToolName, nextCanvasX, parseToolInput } from "./tools.js";
 import { editorBridge } from "../editor/bridge.js";
+import { captureEditorFrame } from "../editor/frame-capture.js";
 import type { CanvasSnapshot } from "./types.js";
 
 type PendingRequest = { clientId: string; resolve: (value: unknown) => void; reject: (error: Error) => void };
@@ -462,6 +463,17 @@ export class CanvasSession {
 
     private async callEditorTool(name: ToolName, input: Record<string, unknown>) {
         if (name === "editor_get_state") return editorBridge.state();
+        if (name === "editor_get_frame") {
+            const result = (await editorBridge.run("get_frame", {})) as Record<string, unknown>;
+            if (typeof result.dataUrl === "string") return result;
+            if (result.capture !== "agent") throw new Error("剪辑台没有返回可读取的预览帧");
+            const captured = await captureEditorFrame({
+                sourcePath: typeof result.sourcePath === "string" ? result.sourcePath : undefined,
+                url: typeof result.url === "string" ? result.url : undefined,
+                sourceSeconds: Number(result.sourceSeconds) || 0,
+            });
+            return { ...result, ...captured, action: "get_frame" };
+        }
         if (name === "editor_seek") {
             const seconds = Number(input.seconds);
             const frame = Number(input.frame);
