@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld("manager", {
     setProxy: (settings: unknown) => ipcRenderer.invoke("manager:set-proxy", settings),
     copyToken: () => ipcRenderer.invoke("manager:copy-token"),
     openCanvas: () => ipcRenderer.invoke("manager:open-canvas"),
+    openInternalCanvas: () => ipcRenderer.invoke("manager:open-internal-canvas"),
     openDataFolder: () => ipcRenderer.invoke("manager:open-data-folder"),
     onState: (callback: (state: unknown) => void) => {
         const listener = (_event: Electron.IpcRendererEvent, state: unknown) => callback(state);

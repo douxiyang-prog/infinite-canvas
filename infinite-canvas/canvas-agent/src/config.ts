@@ -18,7 +18,29 @@ export type CanvasAgentConfig = {
     workspace?: SiteWorkspaceConfig;
     dsh?: { apiKey?: string };
     runtime?: "dsh" | "ark" | "canvas";
+    cacheDirectory?: string;
 };
+
+export function resolveCacheDirectory(value?: string) {
+    if (!value?.trim()) return CONFIG_DIR;
+    const trimmed = value.trim();
+    if (trimmed === "~") return os.homedir();
+    if (trimmed.startsWith("~/")) return path.join(os.homedir(), trimmed.slice(2));
+    if (!path.isAbsolute(trimmed)) throw new Error("缓存目录必须是绝对路径");
+    return path.normalize(trimmed);
+}
+
+export function getCacheDirectory(config = loadConfig()) {
+    return resolveCacheDirectory(config.cacheDirectory);
+}
+
+export function getMediaCacheDirectory(config = loadConfig()) {
+    return path.join(getCacheDirectory(config), "media-cache");
+}
+
+export function getCgtwCacheDirectory(config = loadConfig()) {
+    return path.join(getCacheDirectory(config), "cgtw-cache");
+}
 
 /** 读取本地 Canvas Agent 配置，不存在时生成默认配置。 */
 export function loadConfig(create = false): CanvasAgentConfig {

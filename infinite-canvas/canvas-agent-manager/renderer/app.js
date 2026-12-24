@@ -26,6 +26,7 @@ const elements = {
   restartButton: document.querySelector("#restart-btn"),
   saveButton: document.querySelector("#save-settings"),
   openCanvas: document.querySelector("#open-canvas"),
+  openInternalCanvas: document.querySelector("#open-internal-canvas"),
   copyToken: document.querySelector("#copy-token"),
   toggleToken: document.querySelector("#toggle-token"),
   openData: document.querySelector("#open-data"),
@@ -177,6 +178,10 @@ elements.toggleToken.addEventListener("click", () => {
 });
 elements.openCanvas.addEventListener("click", () => run(async () => {
   await window.manager.openCanvas();
+  return null;
+}));
+elements.openInternalCanvas.addEventListener("click", () => run(async () => {
+  await window.manager.openInternalCanvas();
   return null;
 }));
 elements.openData.addEventListener("click", () => run(async () => {

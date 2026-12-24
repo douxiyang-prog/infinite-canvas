@@ -827,6 +827,17 @@ async function openCanvas() {
     await shell.openExternal(target.toString());
 }
 
+async function openInternalCanvas() {
+    const settings = loadSettings();
+    const config = readAgentConfig();
+    const target = new URL("http://192.168.1.68:3000");
+    target.hash = new URLSearchParams({
+        agentUrl: `http://127.0.0.1:${settings.port}`,
+        agentToken: config.token,
+    }).toString();
+    await shell.openExternal(target.toString());
+}
+
 function registerIpc() {
     ipcMain.handle("manager:get-state", () => snapshot());
     ipcMain.handle("manager:start", async () => startAgent());
@@ -861,6 +872,10 @@ function registerIpc() {
     });
     ipcMain.handle("manager:open-canvas", async () => {
         await openCanvas();
+        return true;
+    });
+    ipcMain.handle("manager:open-internal-canvas", async () => {
+        await openInternalCanvas();
         return true;
     });
     ipcMain.handle("manager:open-data-folder", async () => {

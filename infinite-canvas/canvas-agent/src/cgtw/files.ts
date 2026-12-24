@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-import { CONFIG_DIR } from "../config.js";
+import { getCgtwCacheDirectory } from "../config.js";
 import { CgtwClient, CgtwError } from "./client.js";
 import { findFfmpeg } from "./convert.js";
 import { listEntries, resolveFilebox, targetDir, type SubmitKind } from "./submit.js";
@@ -12,7 +12,6 @@ import { listEntries, resolveFilebox, targetDir, type SubmitKind } from "./submi
 const NATIVE_IMAGE = new Set([".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"]);
 const NATIVE_VIDEO = new Set([".mp4", ".m4v", ".webm"]);
 const PREVIEW_VIDEO = new Set([".mov"]);
-const CACHE_DIR = path.join(CONFIG_DIR, "cgtw-cache");
 // 预览缓存保留 7 天，每次生成新预览时清理过期文件
 const CACHE_TTL_MS = 7 * 24 * 3600 * 1000;
 const pending = new Map<string, Promise<string>>();
@@ -44,7 +43,8 @@ export async function resolveTaskFile(client: CgtwClient, db: string, taskId: st
 
 function previewOf(file: string, stat: fs.Stats) {
     const key = crypto.createHash("sha1").update(`${file}|${stat.mtimeMs}|${stat.size}`).digest("hex");
-    const output = path.join(CACHE_DIR, `${key}.mp4`);
+    const cacheDir = getCgtwCacheDirectory();
+    const output = path.join(cacheDir, `${key}.mp4`);
     if (fs.existsSync(output)) return Promise.resolve(output);
     let job = pending.get(key);
     if (!job) {
@@ -55,9 +55,10 @@ function previewOf(file: string, stat: fs.Stats) {
 }
 
 function transcode(input: string, output: string) {
-    fs.mkdirSync(CACHE_DIR, { recursive: true });
-    for (const name of fs.readdirSync(CACHE_DIR)) {
-        const old = path.join(CACHE_DIR, name);
+    const cacheDir = getCgtwCacheDirectory();
+    fs.mkdirSync(cacheDir, { recursive: true });
+    for (const name of fs.readdirSync(cacheDir)) {
+        const old = path.join(cacheDir, name);
         if (Date.now() - fs.statSync(old).mtimeMs > CACHE_TTL_MS) fs.rmSync(old, { force: true });
     }
     const partial = `${output}.part.mp4`;

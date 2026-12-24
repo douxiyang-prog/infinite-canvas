@@ -33,6 +33,7 @@ h2 { margin-bottom: 0; font-size: 17px; }
 .button.primary:hover:not(:disabled) { background: #1aa55c; }
 .button.danger { color: #fca5a5; }
 .button.wide { width: 100%; margin-top: 14px; }
+.canvas-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-top: 14px; }
 .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-areas: "connection settings" "proxy settings"; align-items: start; gap: 18px; }
 .connection-card { grid-area: connection; }
 .proxy-card { grid-area: proxy; }

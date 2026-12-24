@@ -165,3 +165,23 @@ export async function clearAgentMediaCache() {
     if (!response.ok || !data?.ok) throw new Error(data?.error || "清理缓存失败");
     return { files: data.files || 0, bytes: data.bytes || 0, failed: data.failed || 0 };
 }
+
+export async function getAgentMediaCacheConfig() {
+    const { base, token } = agentConnection();
+    const response = await fetch(`${base}/cache/config`, { headers: { "x-canvas-agent-token": token } });
+    const data = (await response.json().catch(() => null)) as { ok?: boolean; directory?: string; error?: string } | null;
+    if (!response.ok || !data?.ok) throw new Error(data?.error || "读取缓存目录失败");
+    return data.directory || "";
+}
+
+export async function setAgentMediaCacheDirectory(directory: string) {
+    const { base, token } = agentConnection();
+    const response = await fetch(`${base}/cache/config`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-canvas-agent-token": token },
+        body: JSON.stringify({ directory }),
+    });
+    const data = (await response.json().catch(() => null)) as { ok?: boolean; directory?: string; error?: string } | null;
+    if (!response.ok || !data?.ok) throw new Error(data?.error || "设置缓存目录失败");
+    return data.directory || "";
+}

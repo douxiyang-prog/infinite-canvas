@@ -10,7 +10,7 @@ import { CgtwStatusTag } from "@/components/cgtw/cgtw-status-tag";
 import { cn } from "@/lib/utils";
 import { fetchCgtwFacets, fetchCgtwFiles, fetchCgtwProjects, fetchCgtwSession, cgtwFileUrl, type CgtwFileEntry, type CgtwTask } from "@/services/api/cgtw";
 import { canvasFileUrl } from "@/services/api/files";
-import { clearAgentMediaCache } from "@/services/api/media-cache";
+import { clearAgentMediaCache, getAgentMediaCacheConfig, setAgentMediaCacheDirectory } from "@/services/api/media-cache";
 import { completeEditorAgentCommand, fetchEditorAgentCommands, heartbeatEditorAgent, registerEditorAgent, unregisterEditorAgent, updateEditorAgentState, type EditorAgentCommand } from "@/services/api/editor-agent";
 import { selectAgentProjectDirectory, selectAgentProjectSaveFile, writeAgentProjectFile } from "@/services/api/media-cache";
 import { uploadMediaFile } from "@/services/file-storage";
@@ -93,6 +93,8 @@ export default function EditorPage() {
     const [projectDirectoryName, setProjectDirectoryName] = useState("");
     const [projectDirectoryPath, setProjectDirectoryPath] = useState("");
     const [clearingCache, setClearingCache] = useState(false);
+    const [cacheDirectory, setCacheDirectory] = useState("");
+    const [savingCacheDirectory, setSavingCacheDirectory] = useState(false);
     const [refreshPromptOpen, setRefreshPromptOpen] = useState(false);
     const [sessionSyncTick, setSessionSyncTick] = useState(0);
     const [sessionReady, setSessionReady] = useState(false);
@@ -986,6 +988,29 @@ export default function EditorPage() {
             message.error(error instanceof Error ? error.message : t("editor.attributes.cacheClearFailed"));
         } finally {
             setClearingCache(false);
+        }
+    };
+
+    useEffect(() => {
+        if (rightTab !== "cache") return;
+        void getAgentMediaCacheConfig().then(setCacheDirectory).catch((error) => message.error(error instanceof Error ? error.message : t("editor.attributes.cacheDirectoryLoadFailed")));
+    }, [rightTab, agentUrl, agentToken, message, t]);
+
+    const chooseCacheDirectory = async () => {
+        const selected = await selectAgentProjectDirectory();
+        if (selected) setCacheDirectory(selected);
+    };
+
+    const saveCacheDirectory = async (directory = cacheDirectory) => {
+        setSavingCacheDirectory(true);
+        try {
+            const saved = await setAgentMediaCacheDirectory(directory.trim());
+            setCacheDirectory(saved);
+            message.success(t("editor.attributes.cacheDirectorySaved"));
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : t("editor.attributes.cacheDirectorySaveFailed"));
+        } finally {
+            setSavingCacheDirectory(false);
         }
     };
 
@@ -2093,6 +2118,26 @@ export default function EditorPage() {
                                 <div className="space-y-3 text-xs text-stone-500">
                                     <div className="font-medium text-stone-700 dark:text-stone-200">{t("editor.attributes.cacheTitle")}</div>
                                     <div className="leading-5">{t("editor.attributes.cacheHint")}</div>
+                                    <div className="space-y-1.5">
+                                        <div className="font-medium text-stone-600 dark:text-stone-300">{t("editor.attributes.cacheDirectory")}</div>
+                                        <Input
+                                            size="small"
+                                            value={cacheDirectory}
+                                            placeholder={t("editor.attributes.cacheDirectoryPlaceholder")}
+                                            onChange={(event) => setCacheDirectory(event.target.value)}
+                                        />
+                                        <div className="flex gap-1.5">
+                                            <Button size="small" icon={<FolderOpen className="size-3.5" />} onClick={() => void chooseCacheDirectory()}>
+                                                {t("editor.attributes.browseCacheDirectory")}
+                                            </Button>
+                                            <Button size="small" type="primary" loading={savingCacheDirectory} onClick={() => void saveCacheDirectory()}>
+                                                {t("editor.attributes.saveCacheDirectory")}
+                                            </Button>
+                                            <Button size="small" onClick={() => void saveCacheDirectory("")}>
+                                                {t("editor.attributes.defaultCacheDirectory")}
+                                            </Button>
+                                        </div>
+                                    </div>
                                     <Button size="small" danger loading={clearingCache} onClick={() => void clearLocalCache()}>
                                         {t("editor.attributes.clearCache")}
                                     </Button>

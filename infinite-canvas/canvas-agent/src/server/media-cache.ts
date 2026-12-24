@@ -7,20 +7,20 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 
-import { CONFIG_DIR } from "../config.js";
+import { getCacheDirectory, getCgtwCacheDirectory, getMediaCacheDirectory, loadConfig, resolveCacheDirectory, saveConfig } from "../config.js";
 import { findFfmpeg } from "../cgtw/convert.js";
 
-const CACHE_DIR = path.join(CONFIG_DIR, "media-cache");
 const CACHE_TTL_MS = 7 * 24 * 3600 * 1000;
 
 function ensureCacheDir() {
-    fs.mkdirSync(CACHE_DIR, { recursive: true });
+    fs.mkdirSync(getMediaCacheDirectory(), { recursive: true });
 }
 
 function cleanupCache() {
     ensureCacheDir();
-    for (const name of fs.readdirSync(CACHE_DIR)) {
-        const file = path.join(CACHE_DIR, name);
+    const cacheDir = getMediaCacheDirectory();
+    for (const name of fs.readdirSync(cacheDir)) {
+        const file = path.join(cacheDir, name);
         try {
             if (Date.now() - fs.statSync(file).mtimeMs > CACHE_TTL_MS) fs.rmSync(file, { force: true });
         } catch {
@@ -110,7 +110,7 @@ type WaveformData = { version: 1; peaksPerSecond: number; peaks: number[]; left:
 
 function waveformCacheFile(key: string) {
     const hash = createHash("sha256").update(key).digest("hex");
-    return path.join(CACHE_DIR, `waveform-${hash}.json`);
+    return path.join(getMediaCacheDirectory(), `waveform-${hash}.json`);
 }
 
 function readCachedWaveform(file: string) {
@@ -344,9 +344,11 @@ export function createMediaCacheRouter() {
         const id = randomUUID();
         const key = `${id}.mov`;
         const proxyKey = `${id}.mp4`;
-        const input = path.join(CACHE_DIR, `${id}.upload`);
-        const output = path.join(CACHE_DIR, key);
-        const proxyOutput = path.join(CACHE_DIR, proxyKey);
+        const cacheDir = getMediaCacheDirectory();
+        ensureCacheDir();
+        const input = path.join(cacheDir, `${id}.upload`);
+        const output = path.join(cacheDir, key);
+        const proxyOutput = path.join(cacheDir, proxyKey);
         try {
             await pipeline(req, fs.createWriteStream(input));
             await convertToMov(input, output);
@@ -363,11 +365,30 @@ export function createMediaCacheRouter() {
         }
     });
 
+    router.get("/cache/config", (_req: Request, res: Response) => {
+        res.json({ ok: true, directory: getCacheDirectory() });
+    });
+
+    router.post("/cache/config", (req: Request, res: Response) => {
+        const directory = String(req.body?.directory || "");
+        try {
+            const resolved = resolveCacheDirectory(directory);
+            fs.mkdirSync(path.join(resolved, "media-cache"), { recursive: true });
+            fs.mkdirSync(path.join(resolved, "cgtw-cache"), { recursive: true });
+            const config = loadConfig();
+            config.cacheDirectory = directory.trim() ? resolved : undefined;
+            saveConfig(config);
+            res.json({ ok: true, directory: getCacheDirectory(config) });
+        } catch (error) {
+            res.status(422).json({ ok: false, error: error instanceof Error ? error.message : "缓存目录设置失败" });
+        }
+    });
+
     router.post("/cache/clear", (_req: Request, res: Response) => {
         let files = 0;
         let bytes = 0;
         let failed = 0;
-        for (const directory of [CACHE_DIR, path.join(CONFIG_DIR, "cgtw-cache")]) {
+        for (const directory of [getMediaCacheDirectory(), getCgtwCacheDirectory()]) {
             if (!fs.existsSync(directory)) continue;
             for (const name of fs.readdirSync(directory)) {
                 const file = path.join(directory, name);
@@ -546,7 +567,9 @@ export function createMediaCacheRouter() {
         const format = body.format === "mov" ? "mov" : "mp4";
         const id = randomUUID();
         const key = `${id}.${format}`;
-        const output = path.join(CACHE_DIR, key);
+        const cacheDir = getMediaCacheDirectory();
+        ensureCacheDir();
+        const output = path.join(cacheDir, key);
         const tempFiles: string[] = [];
         const files: string[] = [];
         try {
@@ -556,7 +579,7 @@ export function createMediaCacheRouter() {
                     continue;
                 }
                 if (!clip.url || !/^https?:\/\//i.test(clip.url)) throw new Error(`片段 ${index + 1} 没有可访问的媒体路径`);
-                const temp = path.join(CACHE_DIR, `${id}-${index}.input`);
+                const temp = path.join(cacheDir, `${id}-${index}.input`);
                 await downloadTo(clip.url, temp);
                 tempFiles.push(temp);
                 files.push(temp);
@@ -587,7 +610,7 @@ export function createMediaCacheRouter() {
             return;
         }
         res.sendFile(key, {
-            root: CACHE_DIR,
+            root: getMediaCacheDirectory(),
             dotfiles: "deny",
             headers: { "cache-control": "private, max-age=3600", "content-type": key.toLowerCase().endsWith(".mp4") ? "video/mp4" : "video/quicktime" },
         });

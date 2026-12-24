@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { writeConfigFile, type CanvasAgentConfig } from "./config.js";
+import { getMediaCacheDirectory, resolveCacheDirectory, writeConfigFile, type CanvasAgentConfig } from "./config.js";
 
 const sample: CanvasAgentConfig = { url: "http://127.0.0.1:17371", token: "test-token" };
 
@@ -52,4 +52,15 @@ test("writeConfigFile persists the config content", () => {
     } finally {
         fs.rmSync(base, { recursive: true, force: true });
     }
+});
+
+test("resolveCacheDirectory requires absolute custom paths and expands home", () => {
+    assert.equal(resolveCacheDirectory("~"), os.homedir());
+    assert.equal(resolveCacheDirectory("~/canvas-cache"), path.join(os.homedir(), "canvas-cache"));
+    assert.throws(() => resolveCacheDirectory("relative-cache"), /绝对路径/);
+});
+
+test("cache subdirectories follow the configured root", () => {
+    const root = process.platform === "win32" ? "C:\\CanvasCache" : "/tmp/canvas-cache";
+    assert.equal(getMediaCacheDirectory({ ...sample, cacheDirectory: root }), path.join(root, "media-cache"));
 });
