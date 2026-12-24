@@ -7,6 +7,7 @@ import { clipColorClass } from "./clip-colors";
 import type { ReviewItem, TimelineClip } from "./types";
 import { waveformClipPath, type WaveformData } from "./waveform-render";
 import { deleteCachedWaveform, getCachedWaveform, setCachedWaveform } from "./waveform-cache";
+import { formatFrameTimecode } from "./utils";
 
 const filmstripCache = new Map<string, string>();
 
@@ -77,6 +78,11 @@ export function TimelineClipView({ clip, item, selected, editable, pxPerFrame, f
             <span className="editor-timeline-clip-label">
                 {placeholder ? t("editor.rough.clipNotUploaded", { shot: item?.shot ?? "" }) : missing ? `${t("editor.rough.clipMissing")} · ${clip.label || clip.itemId}` : item?.title || clip.label || clip.itemId}
             </span>
+            {selected ? (
+                <span className="editor-timeline-clip-timecode">
+                    {formatFrameTimecode(clip.start, fps)} · {formatFrameTimecode(clip.start + clip.duration, fps)} · {formatFrameTimecode(clip.duration, fps)}
+                </span>
+            ) : null}
             {!placeholder && item?.url ? (
                 <>
                     {!audio ? <Filmstrip url={item.url} mediaKind={item.importKind} /> : null}

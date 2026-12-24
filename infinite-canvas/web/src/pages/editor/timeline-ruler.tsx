@@ -8,18 +8,22 @@ type TimelineRulerProps = {
     inFrame: number | null;
     outFrame: number | null;
     pxPerFrame: number;
+    fps: number;
+    minorDivisions: number;
     gridStyle: React.CSSProperties;
     onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => void;
 };
 
-export function TimelineRuler({ labels, secondWidth, inFrame, outFrame, pxPerFrame, gridStyle, onPointerDown }: TimelineRulerProps) {
+export function TimelineRuler({ labels, secondWidth, inFrame, outFrame, pxPerFrame, fps, minorDivisions, gridStyle, onPointerDown }: TimelineRulerProps) {
     const { t } = useTranslation();
+    const minorWidth = Math.max(2, secondWidth / minorDivisions);
 
     return (
         <div className="editor-ruler" style={gridStyle} onPointerDown={onPointerDown}>
+            <span className="editor-ruler-minor-ticks" style={{ backgroundSize: `${minorWidth}px 100%` }} />
             {labels.map((second) => (
                 <span key={second} className="editor-ruler-label" style={{ left: second * secondWidth }}>
-                    {formatTimecode(second).slice(0, 8)}
+                    {formatTimecode(second, fps)}
                 </span>
             ))}
             {inFrame !== null ? <span className="editor-range-line editor-range-line-in" style={{ left: inFrame * pxPerFrame }} title={t("editor.rough.markIn")} /> : null}

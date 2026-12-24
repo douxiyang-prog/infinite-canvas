@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { probeMediaAudio } from "@/services/api/media-cache";
 import { useThemeStore } from "@/stores/use-theme-store";
 
-import { formatTimecode, readMediaDuration } from "./utils";
+import { formatFrameTimecode, formatTimecode, readMediaDuration } from "./utils";
 import { clipPreviewVolume, clipSourceFrameAt } from "./clip-playback";
 import { availableAudioTrack, detachClipLink, linkedAudioClip, linkedClipIds } from "./linked-clips";
 import { audioTrackIds } from "./audio-tracks";
@@ -94,6 +94,8 @@ type RoughCutProps = {
     active: boolean;
     mode?: "rough" | "color" | "review";
     timelineHidden?: boolean;
+    preventPageZoom?: boolean;
+    onTogglePreventPageZoom?: () => void;
     fps: number;
     timelineSpec?: TimelineSpec | null;
     trackLabels?: Partial<Record<TimelineClip["track"], string>>;
@@ -106,7 +108,7 @@ type RoughCutProps = {
 };
 
 export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function RoughCut(
-    { items, selectedItemId, active, mode = "rough", timelineHidden = false, fps = 25, timelineSpec, trackLabels, onSelectItem, onActiveItemChange, onClipsChange, onRequestReplace, onSelectClip, onExportXml },
+    { items, selectedItemId, active, mode = "rough", timelineHidden = false, preventPageZoom = true, onTogglePreventPageZoom, fps = 25, timelineSpec, trackLabels, onSelectItem, onActiveItemChange, onClipsChange, onRequestReplace, onSelectClip, onExportXml },
     ref,
 ) {
     const { message } = App.useApp();
@@ -1397,11 +1399,14 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
     }, [active, playing, selectedClipIds, selectedClip, selectedTrack, clips, mode, activeClip, items, itemById, editable, onSelectItem, historyVersion, inFrame, outFrame]);
 
     const secondWidth = pxPerFrame * fps;
-    const labelEvery = secondWidth >= 100 ? 1 : secondWidth >= 50 ? 2 : 5;
+    const desiredLabelWidth = 86;
+    const baseLabelSeconds = desiredLabelWidth / Math.max(1, secondWidth);
+    const labelEvery = [0.25, 0.5, 1, 2, 5, 10, 30, 60].find((step) => step >= baseLabelSeconds) ?? 120;
+    const minorDivisions = secondWidth >= 180 ? 10 : secondWidth >= 110 ? 4 : secondWidth >= 55 ? 2 : 1;
     const labels = Array.from({ length: Math.ceil(totalFrames / fps / labelEvery) + 1 }, (_, index) => index * labelEvery);
     const isDark = theme === "dark";
     const gridStyle = {
-        backgroundImage: `repeating-linear-gradient(to right, ${isDark ? "rgba(255,255,255,.16)" : "rgba(0,0,0,.12)"} 0 1px, transparent 1px ${secondWidth}px), repeating-linear-gradient(to right, ${isDark ? "rgba(255,255,255,.06)" : "rgba(0,0,0,.05)"} 0 1px, transparent 1px ${Math.max(4, pxPerFrame * 5)}px)`,
+        backgroundImage: `repeating-linear-gradient(to right, ${isDark ? "rgba(255,255,255,.10)" : "rgba(0,0,0,.08)"} 0 1px, transparent 1px ${secondWidth}px)`,
     };
 
     return (
@@ -1584,6 +1589,14 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                         ]
                     </button>
                     <span className="ml-auto">{t("editor.rough.zoom")}</span>
+                    <button
+                        type="button"
+                        className={cn("rounded px-1.5 py-1 text-[10px]", preventPageZoom ? "bg-amber-500/15 text-amber-400" : "hover:bg-black/5 dark:hover:bg-white/10")}
+                        title={t("editor.rough.preventPageZoomHint")}
+                        onClick={onTogglePreventPageZoom}
+                    >
+                        {t(preventPageZoom ? "editor.rough.preventPageZoomOn" : "editor.rough.preventPageZoomOff")}
+                    </button>
                     <button type="button" className="grid size-6 place-items-center rounded hover:bg-black/5 dark:hover:bg-white/10" onClick={() => setPxPerFrame((value) => Math.max(0.5, value - 0.5))}>
                         <ZoomOut className="size-3.5" />
                     </button>
@@ -1658,7 +1671,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                             })}
                         </div>
                         <div ref={lanesRef} className="relative min-w-0 flex-1" style={{ width: timelineWidth }}>
-                            <TimelineRuler labels={labels} secondWidth={secondWidth} inFrame={inFrame} outFrame={outFrame} pxPerFrame={pxPerFrame} gridStyle={gridStyle} onPointerDown={beginScrub} />
+                            <TimelineRuler labels={labels} secondWidth={secondWidth} inFrame={inFrame} outFrame={outFrame} pxPerFrame={pxPerFrame} fps={fps} minorDivisions={minorDivisions} gridStyle={gridStyle} onPointerDown={beginScrub} />
                             {trackRows.map((track) => {
                                 const hidden = hiddenTracks.has(track);
                                 const audio = isAudioTrack(track);
@@ -1666,7 +1679,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                                     <div
                                         key={track}
                                         className={cn("editor-timeline-lane", hidden && "opacity-40", lockedTracks.has(track) && "editor-timeline-lane-locked", selectedTrack === track && "editor-timeline-lane-selected")}
-                                        style={gridStyle}
+                                        style={undefined}
                                         onPointerDown={beginMarquee}
                                     >
                                         {clips
@@ -1707,6 +1720,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                             {marquee ? <div className="pointer-events-none absolute z-20 border border-amber-500 bg-amber-500/10" style={{ left: marquee.left, top: marquee.top + 24, width: marquee.width, height: marquee.height }} /> : null}
                             <div className="pointer-events-none absolute top-0 bottom-0 w-px bg-amber-500" style={{ left: playhead * pxPerFrame }}>
                                 <span className="absolute -top-0.5 left-1/2 size-2 -translate-x-1/2 rotate-45 rounded-sm bg-amber-500" />
+                                <span className="editor-playhead-timecode">{formatFrameTimecode(playhead, fps)}</span>
                             </div>
                         </div>
                     </div>

@@ -78,6 +78,7 @@ export default function EditorPage() {
     const [mode, setMode] = useState<"rough" | "color" | "review">("rough");
     const [attributesOpen, setAttributesOpen] = useState(true);
     const [timelineHidden, setTimelineHidden] = useState(false);
+    const [preventPageZoom, setPreventPageZoom] = useState(() => localStorage.getItem("infinite-canvas:editor:prevent-page-zoom") !== "0");
     const [rightTab, setRightTab] = useState<"attributes" | "notes" | "cache">("attributes");
     const [selectedClip, setSelectedClip] = useState<TimelineClip | null>(null);
     const [approvals, setApprovals] = useState<Record<string, "pending" | "approved">>({});
@@ -1156,6 +1157,30 @@ export default function EditorPage() {
         return () => window.removeEventListener("keydown", handler);
     }, [saveState]);
 
+    useEffect(() => {
+        if (!preventPageZoom) return;
+        const preventBrowserPageZoom = (event: WheelEvent) => {
+            if (event.ctrlKey || event.metaKey) event.preventDefault();
+        };
+        const preventBrowserZoomKeys = (event: KeyboardEvent) => {
+            if (!(event.ctrlKey || event.metaKey)) return;
+            if (event.key === "+" || event.key === "=" || event.key === "-" || event.key === "0") event.preventDefault();
+        };
+        window.addEventListener("wheel", preventBrowserPageZoom, { passive: false });
+        window.addEventListener("keydown", preventBrowserZoomKeys);
+        return () => {
+            window.removeEventListener("wheel", preventBrowserPageZoom);
+            window.removeEventListener("keydown", preventBrowserZoomKeys);
+        };
+    }, [preventPageZoom]);
+
+    const togglePreventPageZoom = () => {
+        setPreventPageZoom((current) => {
+            localStorage.setItem("infinite-canvas:editor:prevent-page-zoom", current ? "0" : "1");
+            return !current;
+        });
+    };
+
     const refreshWithSave = async () => {
         const saved = await saveLocal();
         if (!saved) return;
@@ -1966,6 +1991,8 @@ export default function EditorPage() {
                         ref={playerRef}
                         mode={mode}
                         timelineHidden={mode === "color" && timelineHidden}
+                        preventPageZoom={preventPageZoom}
+                        onTogglePreventPageZoom={togglePreventPageZoom}
                         fps={editorFps}
                         items={items}
                         selectedItemId={currentId}

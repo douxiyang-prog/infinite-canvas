@@ -891,6 +891,19 @@
         font-size: 10px;
     }
 
+    .editor-ruler-minor-ticks {
+        pointer-events: none;
+        position: absolute;
+        inset: 0;
+        background-image: linear-gradient(to right, rgba(255, 255, 255, 0.22) 0 1px, transparent 1px);
+        background-repeat: repeat-x;
+        opacity: 0.72;
+    }
+
+    .editor-ruler-label {
+        z-index: 2;
+    }
+
     .editor-range-line {
         pointer-events: none;
         position: absolute;
@@ -970,6 +983,37 @@
     .editor-timeline-clip-selected {
         outline: 2px solid #f2b51d;
         outline-offset: 0;
+    }
+
+    .editor-playhead-timecode {
+        position: absolute;
+        top: 18px;
+        left: 7px;
+        z-index: 40;
+        border: 1px solid rgba(242, 181, 29, 0.45);
+        border-radius: 3px;
+        padding: 1px 4px;
+        background: rgba(22, 22, 20, 0.92);
+        color: #f2b51d;
+        font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+        font-size: 9px;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+    }
+
+    .editor-timeline-clip-timecode {
+        position: absolute;
+        right: 4px;
+        bottom: 3px;
+        z-index: 22;
+        border-radius: 3px;
+        padding: 1px 3px;
+        background: rgba(0, 0, 0, 0.58);
+        color: #f3dc8d;
+        font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+        font-size: 8px;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
     }
 
     .editor-timeline-clip-label {

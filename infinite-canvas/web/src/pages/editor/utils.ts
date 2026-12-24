@@ -5,13 +5,19 @@ import type { ReviewItem } from "./types";
 export const EDITOR_FPS = 25;
 
 export function formatTimecode(seconds: number, fps = EDITOR_FPS) {
-    const total = Math.max(0, seconds);
-    const whole = Math.floor(total);
-    const frames = Math.floor((total - whole) * fps);
-    const hh = Math.floor(whole / 3600);
-    const mm = Math.floor((whole % 3600) / 60);
-    const ss = whole % 60;
-    return [hh, mm, ss, frames].map((value) => String(value).padStart(2, "0")).join(":");
+    const nominal = Math.max(1, Math.round(fps));
+    return formatFrameTimecode(Math.round(Math.max(0, seconds) * fps), nominal);
+}
+
+export function formatFrameTimecode(frames: number, fps = EDITOR_FPS) {
+    const nominal = Math.max(1, Math.round(fps));
+    const safe = Math.max(0, Math.round(frames));
+    const seconds = Math.floor(safe / fps);
+    const hh = Math.floor(seconds / 3600);
+    const mm = Math.floor((seconds % 3600) / 60);
+    const ss = seconds % 60;
+    const frame = safe - Math.round((seconds * fps));
+    return [hh, mm, ss, Math.max(0, Math.min(nominal - 1, frame))].map((value) => String(value).padStart(2, "0")).join(":");
 }
 
 export function formatBytes(bytes = 0) {
