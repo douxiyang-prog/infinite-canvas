@@ -799,6 +799,7 @@ export default function EditorPage() {
         window.setTimeout(() => {
             playerRef.current?.setState(session.clips, session.playhead);
             playerRef.current?.setHiddenTracks(session.hiddenTracks);
+            playerRef.current?.setMutedTracks(session.mutedTracks);
             playerRef.current?.setLockedTracks(session.lockedTracks);
             window.setTimeout(() => {
                 hydratingRef.current = false;
@@ -842,6 +843,7 @@ export default function EditorPage() {
             playerRef.current?.setInOut(activeTimeline?.inPoint ?? null, activeTimeline?.outPoint ?? null);
             if (value.tracks?.length) {
                 playerRef.current?.setHiddenTracks(value.tracks.filter((track) => !track.visible).map((track) => track.id));
+                playerRef.current?.setMutedTracks(value.tracks.filter((track) => track.muted).map((track) => track.id));
                 playerRef.current?.setLockedTracks(value.tracks.filter((track) => track.locked).map((track) => track.id));
             }
             window.setTimeout(() => {
@@ -859,10 +861,11 @@ export default function EditorPage() {
         const clips = playerRef.current?.getClips() ?? [];
         const playhead = playerRef.current?.getPlayhead() ?? 0;
         const hidden = new Set(playerRef.current?.getHiddenTracks() ?? []);
+        const muted = new Set(playerRef.current?.getMutedTracks() ?? []);
         const locked = new Set(playerRef.current?.getLockedTracks() ?? []);
         const tracks: TimelineTrack[] = (["V3", "V2", "V1", "A1", "A2"] as const).map((id) => {
             const group = mediaGroups.find((entry) => entry.track === id);
-            return { id, kind: id === "A1" || id === "A2" ? "audio" : "video", visible: !hidden.has(id), locked: locked.has(id), name: group?.name, groupId: group?.id };
+            return { id, kind: id === "A1" || id === "A2" ? "audio" : "video", visible: !hidden.has(id), muted: muted.has(id), locked: locked.has(id), name: group?.name, groupId: group?.id };
         });
         const inOut = playerRef.current?.getInOut() ?? { in: null, out: null };
         const savedTimelines = timelines.map((timeline) => (timeline.id === activeTimelineId ? { ...timeline, clips, playhead, inPoint: inOut.in, outPoint: inOut.out } : timeline));
@@ -1044,6 +1047,7 @@ export default function EditorPage() {
             clips: player.getClips(),
             playhead: player.getPlayhead(),
             hiddenTracks: player.getHiddenTracks(),
+            mutedTracks: player.getMutedTracks(),
             lockedTracks: player.getLockedTracks(),
             fps: editorFps,
         });
@@ -2165,6 +2169,7 @@ export default function EditorPage() {
                 clips={playerRef.current?.getClips() ?? []}
                 items={items}
                 hiddenTracks={playerRef.current?.getHiddenTracks() ?? []}
+                mutedTracks={playerRef.current?.getMutedTracks() ?? []}
                 title={timelines.find((timeline) => timeline.id === activeTimelineId)?.name || project?.title || t("editor.project.untitled")}
                 inPoint={playerRef.current?.getInOut().in ?? null}
                 outPoint={playerRef.current?.getInOut().out ?? null}

@@ -70,6 +70,7 @@ export type TimelineTrack = {
     kind: "video" | "audio";
     name?: string;
     visible: boolean;
+    muted?: boolean;
     locked?: boolean;
     groupId?: string;
 };

@@ -1371,6 +1371,8 @@ export default {
             addTrack: "Add track (up to V3)",
             showTrack: "Show track",
             hideTrack: "Hide track",
+            muteTrack: "Mute track",
+            unmuteTrack: "Unmute track",
             lockTrack: "Lock track",
             unlockTrack: "Unlock track",
             trackLocked: "This track is locked",

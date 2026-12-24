@@ -475,6 +475,11 @@
         flex-shrink: 0;
     }
 
+    .editor-track-mute-on {
+        background: rgba(239, 68, 68, 0.16);
+        color: #ef4444;
+    }
+
     .editor-master-meter {
         position: relative;
         z-index: 1;

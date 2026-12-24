@@ -37,6 +37,7 @@ type EditorSession = {
     playhead: number;
     fps: number;
     hiddenTracks: string[];
+    mutedTracks: string[];
     lockedTracks: string[];
     fileName: string;
     saveState: SaveState;
@@ -70,6 +71,7 @@ const emptySession: EditorSession = {
     playhead: 0,
     fps: 25,
     hiddenTracks: [],
+    mutedTracks: [],
     lockedTracks: [],
     fileName: "",
     saveState: "idle",

@@ -17,6 +17,7 @@ export function ExportVideoDialog({
     clips,
     items,
     hiddenTracks,
+    mutedTracks,
     title,
     fps,
     inPoint,
@@ -27,6 +28,7 @@ export function ExportVideoDialog({
     clips: TimelineClip[];
     items: ReviewItem[];
     hiddenTracks: string[];
+    mutedTracks: string[];
     title: string;
     fps: number;
     inPoint?: number | null;
@@ -71,7 +73,7 @@ export function ExportVideoDialog({
         setProgress(t("editor.exportVideo.preparing"));
         try {
             const itemById = new Map(items.map((item) => [item.id, item]));
-            const selected = clips.filter((clip) => !hiddenTracks.includes(clip.track)).sort((a, b) => (TRACK_ORDER[a.track] ?? 10) - (TRACK_ORDER[b.track] ?? 10) || a.start - b.start);
+            const selected = clips.filter((clip) => !hiddenTracks.includes(clip.track) && !(mutedTracks.includes(clip.track) && (clip.track === "A1" || clip.track === "A2"))).sort((a, b) => (TRACK_ORDER[a.track] ?? 10) - (TRACK_ORDER[b.track] ?? 10) || a.start - b.start);
             const publicUrls = new Map<string, string>();
             const exportClips: TimelineExportClip[] = [];
             for (const clip of selected) {

@@ -108,7 +108,7 @@ export function AgentConnectView({
         setCanvasChannelId(channel.id);
         setCanvasModel(textModels.some((model) => model.name === savedModel) ? savedModel : textModels[0]?.name || "");
     }, [canvasChannelId, canvasChannels, canvasChannelRuntime, localCodexChannel]);
-    const steps = [{ title: t("agent.connect.directTitle"), text: t("agent.connect.directText") }];
+    const steps: Array<{ title: string; text: string; command?: string }> = [{ title: t("agent.connect.directTitle"), text: t("agent.connect.directText") }];
     const statusText = connectError ? t("agent.status.failed") : connected ? activity : enabled ? t("agent.status.connecting") : t("agent.status.disconnected");
     const statusColor = connectError ? "#dc2626" : connected ? "#16a34a" : enabled ? "#d97706" : theme.node.muted;
     const copyCommand = (command: string) => {

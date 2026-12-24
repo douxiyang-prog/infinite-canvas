@@ -54,6 +54,8 @@ export type RoughCutHandle = {
     resampleFps: (fromFps: number, toFps: number) => void;
     getHiddenTracks: () => string[];
     setHiddenTracks: (tracks: string[]) => void;
+    getMutedTracks: () => string[];
+    setMutedTracks: (tracks: string[]) => void;
     getLockedTracks: () => string[];
     setLockedTracks: (tracks: string[]) => void;
     getInOut: () => { in: number | null; out: number | null };
@@ -114,6 +116,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
     const [building, setBuilding] = useState(false);
     const [buildProgress, setBuildProgress] = useState({ done: 0, total: 0 });
     const [hiddenTracks, setHiddenTracks] = useState<Set<string>>(() => new Set());
+    const [mutedTracks, setMutedTracks] = useState<Set<string>>(() => new Set());
     const [lockedTracks, setLockedTracks] = useState<Set<string>>(() => new Set());
     const [extraTracks, setExtraTracks] = useState<Set<"V2" | "V3">>(() => new Set());
     const [selectedTrack, setSelectedTrack] = useState<TimelineClip["track"] | null>(null);
@@ -130,6 +133,8 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
     const playheadRef = useRef(0);
     const hiddenTracksRef = useRef(hiddenTracks);
     hiddenTracksRef.current = hiddenTracks;
+    const mutedTracksRef = useRef(mutedTracks);
+    mutedTracksRef.current = mutedTracks;
     const lockedTracksRef = useRef(lockedTracks);
     lockedTracksRef.current = lockedTracks;
     const clipsRef = useRef(clips);
@@ -236,8 +241,8 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
     const activeClip = useMemo(() => clipAt(playhead), [clips, playhead, visibleVideoTracks]);
     const activeItem = activeClip ? (itemById.get(activeClip.itemId) ?? null) : null;
     const activeAudioClips = useMemo(
-        () => audioTrackOrder.map((track) => (hiddenTracks.has(track) ? null : (clips.find((clip) => clip.track === track && clip.start <= playhead && playhead < clip.start + clip.duration) ?? null))),
-        [clips, playhead, hiddenTracks],
+        () => audioTrackOrder.map((track) => (hiddenTracks.has(track) || mutedTracks.has(track) ? null : (clips.find((clip) => clip.track === track && clip.start <= playhead && playhead < clip.start + clip.duration) ?? null))),
+        [clips, playhead, hiddenTracks, mutedTracks],
     );
     const activeAudioSignature = activeAudioClips.map((clip) => (clip ? `${clip.id}:${clip.itemId}:${clip.speed ?? 1}:${clip.gainDb ?? 0}:${clip.fadeIn ?? 0}:${clip.fadeOut ?? 0}` : "")).join("|");
     const editable = mode === "rough";
@@ -395,7 +400,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
             const clamped = Math.max(0, Math.min(target, video.duration || target));
             video.currentTime = clamped;
             video.playbackRate = clip.speed ?? 1;
-            video.volume = linkedAudioClip(clipsRef.current, clip.id) ? 0 : clipPreviewVolume(clip, playheadRef.current);
+            video.volume = mutedTracksRef.current.has(clip.track) || linkedAudioClip(clipsRef.current, clip.id) ? 0 : clipPreviewVolume(clip, playheadRef.current);
             if (clamped <= 0.1) {
                 if (video.readyState >= 2) reveal();
                 else video.addEventListener("loadeddata", reveal, { once: true });
@@ -488,7 +493,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
             });
             if (clip && video && video.readyState >= 2 && !video.paused) {
                 next = clip.start + (video.currentTime * fps - clip.inPoint) / (clip.speed ?? 1);
-                video.volume = linkedAudioClip(clipsRef.current, clip.id) ? 0 : clipPreviewVolume(clip, next);
+                video.volume = mutedTracksRef.current.has(clip.track) || linkedAudioClip(clipsRef.current, clip.id) ? 0 : clipPreviewVolume(clip, next);
                 if (next >= clip.start + clip.duration) {
                     const following = clipsRef.current.filter((item) => visibleVideoTracks.includes(item.track as "V1" | "V2" | "V3") && item.start >= clip.start + clip.duration).sort((a, b) => a.start - b.start)[0];
                     if (following) {
@@ -559,7 +564,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
             if (!video || !activeClip || activeItem?.importKind !== "video" || !activeItem.url) return;
             if (video.getAttribute("src") !== activeItem.url) video.src = activeItem.url;
             video.playbackRate = activeClip.speed ?? 1;
-            video.volume = linkedAudioClip(clipsRef.current, activeClip.id) ? 0 : clipPreviewVolume(activeClip, playheadRef.current);
+            video.volume = mutedTracksRef.current.has(activeClip.track) || linkedAudioClip(clipsRef.current, activeClip.id) ? 0 : clipPreviewVolume(activeClip, playheadRef.current);
             void video.play().catch(() => {});
         };
         const video = programVideo.current;
@@ -607,7 +612,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         }
         audioTrackOrder.forEach((track, index) => {
             const audio = index === 0 ? programAudioA1.current : programAudioA2.current;
-            const audioClip = hiddenTracksRef.current.has(track) ? null : clipsRef.current.find((entry) => entry.track === track && entry.start <= next && next < entry.start + entry.duration);
+            const audioClip = hiddenTracksRef.current.has(track) || mutedTracksRef.current.has(track) ? null : clipsRef.current.find((entry) => entry.track === track && entry.start <= next && next < entry.start + entry.duration);
             const audioItem = audioClip ? (itemById.get(audioClip.itemId) ?? null) : null;
             if (audioClip && audio && audioItem?.url && audio.getAttribute("src") === audioItem.url) {
                 const target = clipSourceFrameAt(audioClip, next) / fps;
@@ -657,6 +662,8 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
             },
             getHiddenTracks: () => [...hiddenTracksRef.current],
             setHiddenTracks: (tracks: string[]) => setHiddenTracks(new Set(tracks)),
+            getMutedTracks: () => [...mutedTracksRef.current],
+            setMutedTracks: (tracks: string[]) => setMutedTracks(new Set(tracks)),
             getLockedTracks: () => [...lockedTracksRef.current],
             setLockedTracks: (tracks: string[]) => setLockedTracks(new Set(tracks)),
             getInOut: () => ({ in: inFrame, out: outFrame }),
@@ -1513,11 +1520,12 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                     </button>
                 </div>
                 <div className="min-h-0 flex-1 overflow-auto">
-                    <div className="relative flex" style={{ width: timelineWidth + 96 }}>
-                        <div className="w-24 shrink-0">
+                    <div className="relative flex" style={{ width: timelineWidth + 128 }}>
+                        <div className="w-32 shrink-0">
                             <div className="h-6 border-b border-stone-200 dark:border-stone-800" />
                             {trackRows.map((track) => {
                                 const hidden = hiddenTracks.has(track);
+                                const muted = mutedTracks.has(track);
                                 const locked = lockedTracks.has(track);
                                 const label = trackLabels?.[track];
                                 return (
@@ -1526,6 +1534,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                                         track={track}
                                         label={label}
                                         hidden={hidden}
+                                        muted={muted}
                                         locked={locked}
                                         selected={selectedTrack === track}
                                         onSelect={() => {
@@ -1541,6 +1550,15 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                                                 return next;
                                             })
                                         }
+                                        onToggleMute={() => {
+                                            setMutedTracks((previous) => {
+                                                const next = new Set(previous);
+                                                if (next.has(track)) next.delete(track);
+                                                else next.add(track);
+                                                return next;
+                                            });
+                                            onClipsChange?.();
+                                        }}
                                         onToggleLock={() => {
                                             setLockedTracks((previous) => {
                                                 const next = new Set(previous);

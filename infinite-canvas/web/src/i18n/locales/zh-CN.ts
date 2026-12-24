@@ -1332,6 +1332,8 @@ export default {
             addTrack: "添加轨道（最多 V3）",
             showTrack: "显示轨道",
             hideTrack: "隐藏轨道",
+            muteTrack: "静音轨道",
+            unmuteTrack: "取消静音",
             lockTrack: "锁定轨道",
             unlockTrack: "解锁轨道",
             trackLocked: "当前轨道已锁定",

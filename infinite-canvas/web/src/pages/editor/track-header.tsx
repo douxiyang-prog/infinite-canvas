@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { Eye, EyeOff, Lock, Unlock } from "lucide-react";
+import { Eye, EyeOff, Lock, Unlock, Volume2, VolumeX } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import type { TimelineTrack } from "./types";
@@ -9,15 +9,17 @@ type TrackHeaderProps = {
     track: TimelineTrack["id"];
     label?: string;
     hidden: boolean;
+    muted: boolean;
     locked: boolean;
     selected?: boolean;
     onSelect: () => void;
     onToggle: () => void;
+    onToggleMute: () => void;
     onToggleLock: () => void;
     meter?: MeterLevel;
 };
 
-export function TrackHeader({ track, label, hidden, locked, selected, onSelect, onToggle, onToggleLock, meter }: TrackHeaderProps) {
+export function TrackHeader({ track, label, hidden, muted, locked, selected, onSelect, onToggle, onToggleMute, onToggleLock, meter }: TrackHeaderProps) {
     const { t } = useTranslation();
     const audio = track === "A1" || track === "A2";
 
@@ -49,6 +51,17 @@ export function TrackHeader({ track, label, hidden, locked, selected, onSelect, 
                 }}
             >
                 {locked ? <Lock className="size-3" /> : <Unlock className="size-3" />}
+            </button>
+            <button
+                type="button"
+                className={cn("editor-track-visibility", muted && "editor-track-mute-on")}
+                title={muted ? t("editor.rough.unmuteTrack") : t("editor.rough.muteTrack")}
+                onClick={(event) => {
+                    event.stopPropagation();
+                    onToggleMute();
+                }}
+            >
+                {muted ? <VolumeX className="size-3" /> : <Volume2 className="size-3" />}
             </button>
             <button
                 type="button"
