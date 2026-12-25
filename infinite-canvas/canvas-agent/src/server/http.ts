@@ -154,6 +154,8 @@ export function startHttpServer() {
     };
     const app = express();
     app.disable("x-powered-by");
+    // 导出请求按片段携带合成后的查找表，体积远大于其他接口。
+    app.use("/media/export", express.json({ limit: "300mb" }));
     app.use(express.json({ limit: "30mb" }));
     app.use((req, res, next) => {
         if (!logger.enabled) return next();

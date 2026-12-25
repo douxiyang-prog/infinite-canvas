@@ -9,6 +9,12 @@ function agentConnection() {
     return { base: `${url.trim().replace(/\/+$/, "")}/media`, token: token.trim() };
 }
 
+/** 本机 Agent 的素材是跨域地址，需按 CORS 加载，预览才能读取像素。 */
+export function mediaCrossOrigin(url: string) {
+    const origin = agentConnection().base.replace(/\/media$/, "");
+    return origin && url.startsWith(`${origin}/`) ? "anonymous" : undefined;
+}
+
 export async function convertVideoToMov(file: Blob, name: string) {
     const { base, token } = agentConnection();
     let response: Response;

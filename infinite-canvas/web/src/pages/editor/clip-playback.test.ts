@@ -3,7 +3,7 @@ import { describe, test } from "node:test";
 
 import { clipPreviewVolume, clipSourceFrameAt, clipVideoOpacity } from "./clip-playback";
 import { captionsToSrt, captionsToVtt, parseCaptionFile } from "./captions";
-import { clipPreviewFilter, DEFAULT_COLOR_GRADE, hasColorGrade } from "./color-grade";
+import { DEFAULT_COLOR_GRADE, exportColorGrade, gradePixel, hasColorGrade, parseCube } from "./color-grade";
 import { availableAudioTrack, detachClipLink, linkedClipIds } from "./linked-clips";
 import { waveformClipPath } from "./waveform-render";
 import { meterLevelFromWaveform } from "./meter-level";
@@ -28,16 +28,25 @@ describe("clip playback effects", () => {
         assert.match(captionsToSrt(parsed, 25), /00:00:01,000 --> 00:00:03,520/);
         assert.match(captionsToVtt(parsed, 25), /^WEBVTT/);
     });
-    test("builds preview filters only for an edited color grade", () => {
+    test("applies the grade to pixels only when something is edited", () => {
         assert.equal(hasColorGrade(DEFAULT_COLOR_GRADE), false);
-        assert.equal(clipPreviewFilter({ ...DEFAULT_COLOR_GRADE, exposure: 0.5 }).includes("brightness"), true);
         assert.equal(hasColorGrade({ ...DEFAULT_COLOR_GRADE, exposure: 0.5 }), true);
-        assert.match(clipPreviewFilter({ ...DEFAULT_COLOR_GRADE, shadows: { x: 0.8, y: 0 } }), /sepia/);
-        assert.match(clipPreviewFilter({ ...DEFAULT_COLOR_GRADE, shadowsLevel: 50 }), /brightness/);
-        const cube = "LUT_3D_SIZE 2\n0 0 0\n0.1 0 0.2\n0 0.4 0\n0.2 0.6 0.3\n0.5 0.1 0\n0.7 0.2 0.4\n0.2 0.8 0.2\n1 1 1";
-        const withCube = clipPreviewFilter({ ...DEFAULT_COLOR_GRADE, look: "file:test", lutText: cube, lookIntensity: 100 });
-        assert.match(withCube, /sepia/);
-        assert.notEqual(withCube, clipPreviewFilter(DEFAULT_COLOR_GRADE));
+        assert.equal(exportColorGrade(DEFAULT_COLOR_GRADE), undefined);
+        assert.ok(gradePixel([0.5, 0.5, 0.5], { exposure: 0.5 })[0] > 0.6);
+        assert.ok(gradePixel([0.2, 0.2, 0.2], { shadows: { x: 0.8, y: 0 } })[0] > 0.2);
+        assert.deepEqual(gradePixel([0.2, 0.4, 0.6], { enabled: false, exposure: 1 }), [0.2, 0.4, 0.6]);
+    });
+    test("looks up every LUT entry with intensity instead of approximating", () => {
+        // 交换红蓝的 2³ 查找表
+        const lutText = "TITLE \"swap\"\nLUT_3D_SIZE 2\n0 0 0\n0 0 1\n0 1 0\n0 1 1\n1 0 0\n1 0 1\n1 1 0\n1 1 1";
+        const near = (actual: number[], expected: number[]) => actual.forEach((value, index) => assert.ok(Math.abs(value - expected[index]) < 1e-5, `${actual} != ${expected}`));
+        near(gradePixel([0.8, 0.4, 0.2], { look: "file:swap", lutText }), [0.2, 0.4, 0.8]);
+        near(gradePixel([0.8, 0.4, 0.2], { look: "file:swap", lutText, lookIntensity: 50 }), [0.5, 0.4, 0.5]);
+        const exported = exportColorGrade({ look: "file:swap", lutText, lookIntensity: 50 });
+        assert.equal(exported?.lookIntensity, 100);
+        const baked = parseCube(exported?.lutText);
+        assert.equal(baked?.size, 33);
+        near(Array.from(baked!.data.slice(32 * 3, 33 * 3)), [0.5, 0, 0.5]);
     });
     test("selects clips and captions crossed by one marquee", () => {
         const range = mixedMarqueeRows(10, 130, true, 3);

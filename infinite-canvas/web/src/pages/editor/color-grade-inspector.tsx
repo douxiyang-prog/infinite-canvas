@@ -3,7 +3,7 @@ import { Download, Eye, EyeOff, RotateCcw, Upload } from "lucide-react";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 
-import { DEFAULT_COLOR_GRADE, normalizeColorGrade } from "./color-grade";
+import { DEFAULT_COLOR_GRADE, normalizeColorGrade, parseCube } from "./color-grade";
 import { listAgentLuts, saveAgentLut, type SavedLutPreset } from "@/services/api/media-cache";
 import type { ClipColorGrade, TimelineClip } from "./types";
 
@@ -105,7 +105,7 @@ export function ColorGradeInspector({ clip, onChange, horizontal = false }: { cl
                                 const file = event.target.files?.[0];
                                 if (!file) return;
                                 const lutText = await file.text();
-                                if (!/LUT_3D_SIZE\s+\d+/i.test(lutText)) {
+                                if (!parseCube(lutText)) {
                                     message.error(t("editor.color.invalidLut"));
                                     event.target.value = "";
                                     return;

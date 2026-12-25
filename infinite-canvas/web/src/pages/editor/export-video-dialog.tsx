@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { createPublicFileUrl } from "@/services/api/files";
 import { exportTimelineVideo, mediaCacheUrl, type TimelineExportClip } from "@/services/api/media-cache";
 
+import { exportColorGrade } from "./color-grade";
 import { saveBlobFile } from "./project-file";
 import { isAudioTrackId, type CaptionBlock, type CaptionStyle, type ReviewItem, type TimelineClip } from "./types";
 
@@ -130,7 +131,7 @@ export function ExportVideoDialog({
                     videoFadeIn: Math.max(0, (clip.videoFadeIn ?? 0) / fps - (overlapStart - clipStart)),
                     videoFadeOut: Math.max(0, (clip.videoFadeOut ?? 0) / fps - (clipEnd - overlapEnd)),
                     videoFadeMode: clip.videoFadeMode || "dip-to-black",
-                    colorGrade: clip.colorGrade,
+                    colorGrade: isAudioTrackId(clip.track) ? undefined : exportColorGrade(clip.colorGrade),
                     transform: clip.transform,
                 });
             }

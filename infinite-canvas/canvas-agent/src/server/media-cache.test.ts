@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 
-import { assCaptionPosition, escapeFfmpegFilterPath, exportArgs, parseFfmpegAudioProbe } from "./media-cache.js";
+import { findFfmpeg } from "../cgtw/convert.js";
+import { assCaptionPosition, detectColorMatrix, escapeFfmpegFilterPath, exportArgs, parseFfmpegAudioProbe } from "./media-cache.js";
 
 test("parses ffmpeg audio probe metadata without ffprobe", () => {
     assert.deepEqual(parseFfmpegAudioProbe("Stream #0:0: Video: h264, 25 fps\nStream #0:1: Audio: aac, 48000 Hz, stereo, fltp"), { hasAudio: true, channels: 2, sampleRate: 48000, sourceFps: 25 });
@@ -131,6 +136,50 @@ test("export graph applies a custom 3D LUT file", () => {
     assert.match(graph, /lut3d=file='C\\:\/cache\/cinema\.cube':interp=tetrahedral/);
     assert.match(graph, /format=gbrp,lut3d=/);
     assert.match(graph, /format=yuv444p/);
+});
+
+test("detects the source color matrix the way the browser does", () => {
+    assert.equal(detectColorMatrix("Stream #0:0: Video: h264 (High), yuv420p(tv, bt709, progressive), 640x360"), "bt709");
+    assert.equal(detectColorMatrix("Stream #0:0: Video: h264, yuv420p(tv, smpte170m), 1920x1080"), "bt601");
+    assert.equal(detectColorMatrix("Stream #0:0: Video: h264 (avc1 / 0x31637661), yuv420p, 720x1280 [SAR 1:1]"), "bt709");
+    assert.equal(detectColorMatrix("Stream #0:0: Video: h264, yuv420p, 640x360"), "bt601");
+});
+
+const ffmpeg = findFfmpeg();
+
+test("runs the generated graph in real ffmpeg with intensity, fade, opacity and untagged HD input", { skip: spawnSync(ffmpeg, ["-version"]).status !== 0 }, () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "canvas-grade-"));
+    try {
+        const run = (args: string[]) => {
+            const result = spawnSync(ffmpeg, args, { maxBuffer: 1 << 26 });
+            assert.equal(result.status, 0, String(result.stderr).slice(-600));
+            return result.stdout;
+        };
+        const pixel = (file: string) => {
+            const out = run(["-v", "error", "-i", file, "-vf", "scale=in_color_matrix=bt709,format=rgb24", "-frames:v", "1", "-f", "rawvideo", "-"]);
+            const offset = (360 * 1280 + 640) * 3;
+            return [out[offset], out[offset + 1], out[offset + 2]];
+        };
+        const near = (actual: number[], expected: number[]) => actual.forEach((value, index) => assert.ok(Math.abs(value - expected[index]) <= 5, `${actual} != ${expected}`));
+        const source = path.join(dir, "source.mp4");
+        const output = path.join(dir, "output.mp4");
+        const lutPath = path.join(dir, "swap red blue.cube");
+        fs.writeFileSync(lutPath, "LUT_3D_SIZE 2\n0 0 0\n0 0 1\n0 1 0\n0 1 1\n1 0 0\n1 0 1\n1 1 0\n1 1 1\n");
+        run(["-v", "error", "-f", "lavfi", "-i", "color=c=0x32A050:s=1280x720:r=25:d=0.2", "-vf", "format=rgb24,scale=out_color_matrix=bt709,format=yuv420p", "-crf", "1", source]);
+        const grade = { look: "custom:swap", lutPath };
+        const render = (patch: { lookIntensity?: number; fade?: number; opacity?: number }) => {
+            const { opacity, ...gradePatch } = patch;
+            run(exportArgs([source], [{ type: "video", sourceIn: 0, timelineStart: 0, duration: 0.2, sourceMatrix: "bt709", colorGrade: { ...grade, ...gradePatch }, transform: { opacity } }], 1280, 720, 25, 0.2, output));
+            return pixel(output);
+        };
+        near(render({}), [80, 160, 50]);
+        near(render({ lookIntensity: 50 }), [65, 160, 65]);
+        near(render({ opacity: 0.5 }), [40, 80, 25]);
+        near(render({ lookIntensity: 50, opacity: 0.5 }), [32, 80, 32]);
+        assert.ok(render({ lookIntensity: 50, fade: 20 })[0] > 65);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
 });
 
 test("applies custom LUT intensity by blending against the original image", () => {

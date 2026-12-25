@@ -5,15 +5,16 @@ import { Download, Eye, EyeOff, Lock, MoveHorizontal, Plus, Redo2, Scissors, Tra
 import { nanoid } from "nanoid";
 
 import { cn } from "@/lib/utils";
-import { probeMediaAudio } from "@/services/api/media-cache";
+import { mediaCrossOrigin, probeMediaAudio } from "@/services/api/media-cache";
 import { useThemeStore } from "@/stores/use-theme-store";
 
 import { formatFrameTimecode, formatTimecode, readMediaDuration } from "./utils";
 import { clipPreviewVolume, clipSourceFrameAt, clipVideoOpacity } from "./clip-playback";
 import { availableAudioTrack, detachClipLink, linkedAudioClip, linkedClipIds } from "./linked-clips";
 import { audioTrackIds } from "./audio-tracks";
-import { clipPreviewFilter } from "./color-grade";
+import { bakeGradeLut, hasColorGrade } from "./color-grade";
 import { ColorGradeInspector } from "./color-grade-inspector";
+import { LutPreview } from "./lut-preview";
 import { normalizeCaptionStyle } from "./captions";
 import { getCachedWaveform } from "./waveform-cache";
 import { meterLevelFromWaveform } from "./meter-level";
@@ -331,6 +332,14 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
     const timelineWidth = Math.max(900, totalFrames * pxPerFrame + 240);
     const outputRatio = aspectRatio === "9:16" ? 9 / 16 : aspectRatio === "1:1" ? 1 : 16 / 9;
     const selectedClip = clips.find((clip) => clip.id === primaryClipId) ?? null;
+    const activeGrade = activeClip?.colorGrade;
+    const activeLut = useMemo(() => (hasColorGrade(activeGrade) ? bakeGradeLut(activeGrade) : null), [activeGrade]);
+    const [lutStatus, setLutStatus] = useState<"idle" | "ready" | "failed">("idle");
+    const graded = Boolean(activeLut) && lutStatus === "ready";
+    const programMediaStyle = {
+        opacity: activeClip ? clipVideoOpacity(activeClip, playhead) : 1,
+        transform: `translate(${(activeClip?.transform?.x ?? 0) * 100}%, ${(activeClip?.transform?.y ?? 0) * 100}%) scale(${activeClip?.transform?.scale ?? 1})`,
+    };
 
     const selectOnly = (id: string) => {
         setSelectedTrack(null);
@@ -573,6 +582,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         const next = clipsRef.current.filter((clip) => clip.id !== activeClip.id && clip.start >= activeClip.start + activeClip.duration && visibleVideoTracks.includes(clip.track as "V1" | "V2" | "V3")).sort((a, b) => a.start - b.start)[0];
         const nextItem = next ? itemById.get(next.itemId) : null;
         if (nextItem?.importKind === "video" && nextItem.url && nextItem.url !== currentItem?.url) {
+            preload.crossOrigin = mediaCrossOrigin(nextItem.url) ?? null;
             preload.src = nextItem.url;
             preload.load();
         } else {
@@ -1635,14 +1645,19 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                                 </div>
                             ) : activeItem?.importKind === "video" && activeItem.url ? (
                                 <>
-                                    <video ref={programVideo} playsInline className="editor-program-media" style={{ filter: clipPreviewFilter(activeClip?.colorGrade), opacity: activeClip ? clipVideoOpacity(activeClip, playhead) : 1, transform: `translate(${(activeClip?.transform?.x ?? 0) * 100}%, ${(activeClip?.transform?.y ?? 0) * 100}%) scale(${activeClip?.transform?.scale ?? 1})` }} />
-                                    <canvas ref={programFrameRef} className={cn("editor-program-media pointer-events-none", frameHold ? "opacity-100" : "opacity-0")} style={{ filter: clipPreviewFilter(activeClip?.colorGrade), opacity: frameHold && activeClip ? clipVideoOpacity(activeClip, playhead) : 0, transform: `translate(${(activeClip?.transform?.x ?? 0) * 100}%, ${(activeClip?.transform?.y ?? 0) * 100}%) scale(${activeClip?.transform?.scale ?? 1})` }} />
+                                    <video ref={programVideo} playsInline crossOrigin={mediaCrossOrigin(activeItem.url)} className="editor-program-media" style={{ ...programMediaStyle, opacity: graded ? 0 : programMediaStyle.opacity }} />
+                                    <canvas ref={programFrameRef} className={cn("editor-program-media pointer-events-none", frameHold ? "opacity-100" : "opacity-0")} style={{ ...programMediaStyle, opacity: frameHold && activeClip && !graded ? programMediaStyle.opacity : 0 }} />
+                                    {activeLut ? <LutPreview lut={activeLut} getSource={() => programVideo.current} onStatus={setLutStatus} className="editor-program-media pointer-events-none" style={programMediaStyle} /> : null}
                                 </>
                             ) : activeItem?.importKind === "image" && activeItem.url ? (
-                                <img ref={programImageRef} src={activeItem.url} alt={activeItem.title} className="editor-program-media" style={{ filter: clipPreviewFilter(activeClip?.colorGrade), opacity: activeClip ? clipVideoOpacity(activeClip, playhead) : 1, transform: `translate(${(activeClip?.transform?.x ?? 0) * 100}%, ${(activeClip?.transform?.y ?? 0) * 100}%) scale(${activeClip?.transform?.scale ?? 1})` }} />
+                                <>
+                                    <img ref={programImageRef} crossOrigin={mediaCrossOrigin(activeItem.url)} src={activeItem.url} alt={activeItem.title} className="editor-program-media" style={{ ...programMediaStyle, opacity: graded ? 0 : programMediaStyle.opacity }} />
+                                    {activeLut ? <LutPreview lut={activeLut} getSource={() => programImageRef.current} onStatus={setLutStatus} className="editor-program-media pointer-events-none" style={programMediaStyle} /> : null}
+                                </>
                             ) : (
                                 <div className="flex h-full items-center justify-center text-sm text-stone-600">{t("editor.rough.previewHint")}</div>
                             )}
+                            {activeLut && lutStatus === "failed" ? <div className="pointer-events-none absolute left-2 top-2 rounded bg-black/70 px-2 py-1 text-[11px] text-amber-300">{t("editor.color.previewUnavailable")}</div> : null}
                             {activeCaption ? (
                                 <div
                                     className="pointer-events-none absolute max-w-[84%] -translate-x-1/2 -translate-y-1/2 whitespace-pre-line text-center leading-tight"

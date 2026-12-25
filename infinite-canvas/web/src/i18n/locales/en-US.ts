@@ -1077,6 +1077,7 @@ export default {
             midtones: "Midtones",
             highlights: "Highlights",
             fade: "Fade",
+            previewUnavailable: "Grade preview unavailable: the browser can't read this media",
             none: "Original",
             warm: "Warm",
             cool: "Cool",

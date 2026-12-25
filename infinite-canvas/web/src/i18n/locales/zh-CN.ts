@@ -1037,6 +1037,7 @@ export default {
             midtones: "中间调",
             highlights: "高光",
             fade: "淡入底色",
+            previewUnavailable: "调色预览不可用：浏览器无法读取此素材画面",
             none: "原片",
             warm: "暖调",
             cool: "冷调",

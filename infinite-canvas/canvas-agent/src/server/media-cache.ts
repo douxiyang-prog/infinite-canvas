@@ -287,6 +287,7 @@ type ExportClip = {
         y?: number;
         opacity?: number;
     };
+    sourceMatrix?: string;
 };
 
 async function downloadTo(url: string, output: string) {
@@ -296,6 +297,32 @@ async function downloadTo(url: string, output: string) {
 }
 
 type CaptionExport = { path: string; style: { fontFamily?: string; fontSize?: number; bold?: boolean; color?: string; outlineColor?: string; outline?: boolean; shadow?: boolean; x?: number; y?: number; align?: "left" | "center" | "right" } };
+
+function isHdFrame(width: number, height: number) {
+    return width >= 1280 || height > 576;
+}
+
+/** 按素材标记选择 YUV 矩阵；无标记时与浏览器一致，高清按 BT.709。 */
+export function detectColorMatrix(info: string) {
+    const video = info.split("\n").find((line) => line.includes("Video:")) || "";
+    if (/bt709/.test(video)) return "bt709";
+    if (/bt470bg|smpte170m/.test(video)) return "bt601";
+    if (/bt2020/.test(video)) return "bt2020";
+    const size = video.match(/, (\d{2,5})x(\d{2,5})/);
+    return size && isHdFrame(Number(size[1]), Number(size[2])) ? "bt709" : "bt601";
+}
+
+function probeColorMatrix(file: string) {
+    return new Promise<string>((resolve) => {
+        const child = spawn(findFfmpeg(), ["-hide_banner", "-i", file], { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+        let info = "";
+        child.stderr.on("data", (chunk) => {
+            info += chunk;
+        });
+        child.once("error", () => resolve("auto"));
+        child.once("close", () => resolve(detectColorMatrix(info)));
+    });
+}
 
 export function escapeFfmpegFilterPath(value: string) {
     return value.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
@@ -311,6 +338,7 @@ export function assCaptionPosition(style: CaptionExport["style"], width: number,
 }
 
 export function exportArgs(files: string[], clips: ExportClip[], width: number, height: number, fps: number, duration: number, output: string, captionExport?: CaptionExport) {
+    const outputMatrix = isHdFrame(width, height) ? "bt709" : "bt601";
     const inputs: string[] = [];
     for (const [index, clip] of clips.entries()) {
         const file = files[index];
@@ -351,25 +379,32 @@ export function exportArgs(files: string[], clips: ExportClip[], width: number, 
             audioLabels.push(`[a${index}]`);
             return;
         }
-        const grade = clip.colorGrade;
+        const grade = clip.colorGrade?.enabled === false ? undefined : clip.colorGrade;
         const transform = clip.transform || {};
         const scale = Math.max(0.1, Math.min(4, transform.scale ?? 1));
-        const videoFilters = [`[${index}:v]setpts=(PTS-STARTPTS)/${Math.max(0.25, Math.min(4, clip.speed || 1))}+${start}/TB`, `scale=${width}:${height}:force_original_aspect_ratio=increase`, `crop=${width}:${height}`, `scale=trunc(iw*${scale}/2)*2:trunc(ih*${scale}/2)*2`, "setsar=1"];
-        if ((transform.opacity ?? 1) < 1) videoFilters.push(`format=rgba,colorchannelmixer=aa=${Math.max(0, Math.min(1, transform.opacity ?? 1))}`);
+        const opacity = Math.max(0, Math.min(1, transform.opacity ?? 1));
+        let input = `[${index}:v]`;
+        const videoFilters = [`setpts=(PTS-STARTPTS)/${Math.max(0.25, Math.min(4, clip.speed || 1))}+${start}/TB`, `scale=${width}:${height}:force_original_aspect_ratio=increase`, `crop=${width}:${height}`, `scale=trunc(iw*${scale}/2)*2:trunc(ih*${scale}/2)*2`, "setsar=1"];
+        // 透明度滤镜放在调色之后，避免调色时丢失 alpha。
+        const alphaFilters: string[] = [];
+        if (opacity < 1) alphaFilters.push(`colorchannelmixer=aa=${opacity}`);
         const videoFadeIn = Math.max(0, Math.min(clip.duration, clip.videoFadeIn ?? 0));
         const videoFadeOut = Math.max(0, Math.min(clip.duration, clip.videoFadeOut ?? 0));
         if ((videoFadeIn > 0 || videoFadeOut > 0) && (clip.videoFadeMode || "dip-to-black") === "cross-dissolve") {
-            if (!videoFilters.some((filter) => filter.startsWith("format=rgba"))) videoFilters.push("format=rgba");
-            if (videoFadeIn > 0) videoFilters.push(`fade=t=in:st=${start}:d=${videoFadeIn}:alpha=1`);
-            if (videoFadeOut > 0) videoFilters.push(`fade=t=out:st=${Math.max(start, start + clip.duration - videoFadeOut)}:d=${videoFadeOut}:alpha=1`);
+            if (videoFadeIn > 0) alphaFilters.push(`fade=t=in:st=${start}:d=${videoFadeIn}:alpha=1`);
+            if (videoFadeOut > 0) alphaFilters.push(`fade=t=out:st=${Math.max(start, start + clip.duration - videoFadeOut)}:d=${videoFadeOut}:alpha=1`);
         } else {
             if (videoFadeIn > 0) dipFades.push({ start, duration: videoFadeIn, direction: "in" });
             if (videoFadeOut > 0) dipFades.push({ start: Math.max(start, start + clip.duration - videoFadeOut), duration: videoFadeOut, direction: "out" });
         }
-        if (grade?.enabled !== false && grade) {
-            videoFilters.push(
-                `eq=brightness=${Math.max(-1, Math.min(1, (Math.pow(2, grade.exposure || 0) - 1) * 0.6))}:contrast=${Math.max(0.1, 1 + (grade.contrast || 0) / 100)}:saturation=${Math.max(0, 1 + (grade.saturation || 0) / 100)}`,
-            );
+        const strength = Math.max(0, Math.min(1, (grade?.lookIntensity ?? 100) / 100));
+        const lutPath = strength && (grade?.look?.startsWith("custom:") || grade?.look?.startsWith("file:")) ? grade.lutPath : undefined;
+        const inputMatrix = `scale=in_color_matrix=${clip.sourceMatrix || "auto"}`;
+        if (grade) {
+            const brightness = Math.max(-1, Math.min(1, (Math.pow(2, grade.exposure || 0) - 1) * 0.6));
+            const contrast = Math.max(0.1, 1 + (grade.contrast || 0) / 100);
+            const saturation = Math.max(0, 1 + (grade.saturation || 0) / 100);
+            if (brightness || contrast !== 1 || saturation !== 1) videoFilters.push(`eq=brightness=${brightness}:contrast=${contrast}:saturation=${saturation}`);
             const temperature = Math.max(-0.2, Math.min(0.2, (grade.temperature || 0) / 500));
             const tint = Math.max(-0.2, Math.min(0.2, (grade.tint || 0) / 500));
             if (temperature || tint) videoFilters.push(`colorbalance=rs=${temperature}:bs=${-temperature}:gs=${-tint}:gm=${-tint}`);
@@ -397,36 +432,37 @@ export function exportArgs(files: string[], clips: ExportClip[], width: number, 
                     `colorbalance=rs=${shadow.r + shadowLevel}:gs=${shadow.g + shadowLevel}:bs=${shadow.b + shadowLevel}:rm=${midtone.r + midtoneLevel}:gm=${midtone.g + midtoneLevel}:bm=${midtone.b + midtoneLevel}:rh=${highlight.r + highlightLevel}:gh=${highlight.g + highlightLevel}:bh=${highlight.b + highlightLevel}`,
                 );
             }
-            const strength = Math.max(0, Math.min(1, (grade.lookIntensity ?? 100) / 100));
             if (grade.look === "warm-film" && strength) videoFilters.push(`eq=saturation=${1 - 0.08 * strength}:brightness=${0.015 * strength},colorbalance=rs=${0.08 * strength}:bs=${-0.04 * strength}`);
             if (grade.look === "teal-orange" && strength) videoFilters.push(`eq=saturation=${1 + 0.1 * strength}:contrast=${1 + 0.04 * strength},colorbalance=rs=${0.06 * strength}:bs=${0.04 * strength}`);
             if (grade.look === "cool-night" && strength) videoFilters.push(`eq=saturation=${1 - 0.12 * strength}:brightness=${-0.08 * strength},colorbalance=rs=${-0.04 * strength}:bs=${0.1 * strength}`);
             if (grade.look === "mono" && strength) videoFilters.push(`eq=saturation=${1 - strength}:contrast=${1 + 0.1 * strength}`);
-            if (grade.lutPath && (grade.look?.startsWith("custom:") || grade.look?.startsWith("file:"))) {
-                const lutStrength = Math.max(0, Math.min(1, (grade.lookIntensity ?? 100) / 100));
-                const lutInput = `lut${index}in`;
-                const lutOriginal = `lut${index}original`;
-                const lutOriginalRgb = `lut${index}originalrgb`;
-                const lutOutput = `lut${index}output`;
-                if (lutStrength < 1) {
-                    filters.push(
-                        `${videoFilters.join(",")}split=2[${lutInput}][${lutOriginal}]`,
-                        `[${lutInput}]format=gbrp,lut3d=file='${escapeFfmpegFilterPath(grade.lutPath)}':interp=tetrahedral[${lutOutput}]`,
-                        `[${lutOriginal}]format=gbrp[${lutOriginalRgb}]`,
-                        `[${lutOriginalRgb}][${lutOutput}]blend=all_expr='A*(1-${lutStrength})+B*${lutStrength}':shortest=1[clip${index}lut]`,
-                    );
-                } else {
-                    filters.push(`${videoFilters.join(",")},format=gbrp,lut3d=file='${escapeFfmpegFilterPath(grade.lutPath)}':interp=tetrahedral[clip${index}lut]`);
-                }
+        }
+        if (lutPath) {
+            const lut3d = `lut3d=file='${escapeFfmpegFilterPath(lutPath)}':interp=tetrahedral`;
+            videoFilters.push(inputMatrix, "format=gbrp");
+            if (strength < 1) {
+                filters.push(
+                    `${input}${videoFilters.join(",")},split[lut${index}in][lut${index}original]`,
+                    `[lut${index}in]${lut3d}[lut${index}output]`,
+                    `[lut${index}original][lut${index}output]blend=all_expr='A*(1-${strength})+B*${strength}':shortest=1[lut${index}mix]`,
+                );
+                input = `[lut${index}mix]`;
                 videoFilters.length = 0;
-                filters.push(`[clip${index}lut]format=yuv444p[v${index}]`);
-            }
-            if (grade.fade) {
-                const lift = Math.max(0, Math.min(0.2, grade.fade / 500));
-                videoFilters.push(`colorbalance=rs=${lift}:gs=${lift}:bs=${lift}:rm=${lift}:gm=${lift}:bm=${lift}:rh=${lift}:gh=${lift}:bh=${lift}`);
+            } else {
+                videoFilters.push(lut3d);
             }
         }
-        if (videoFilters.length) filters.push(`${videoFilters.join(",")}[v${index}]`);
+        if (grade?.fade) {
+            const lift = Math.max(0, Math.min(0.2, grade.fade / 500));
+            videoFilters.push(`colorbalance=rs=${lift}:gs=${lift}:bs=${lift}:rm=${lift}:gm=${lift}:bm=${lift}:rh=${lift}:gh=${lift}:bh=${lift}`);
+        }
+        if (alphaFilters.length) {
+            if (!lutPath) videoFilters.push(inputMatrix);
+            videoFilters.push("format=rgba", ...alphaFilters, `scale=out_color_matrix=${outputMatrix}`, "format=yuva420p");
+        } else if (lutPath) {
+            videoFilters.push(`scale=out_color_matrix=${outputMatrix}`, "format=yuv444p");
+        }
+        filters.push(`${input}${videoFilters.join(",")}[v${index}]`);
         const overlayX = `(main_w-overlay_w)/2+${width}*${Math.max(-2, Math.min(2, transform.x ?? 0))}`;
         const overlayY = `(main_h-overlay_h)/2+${height}*${Math.max(-2, Math.min(2, transform.y ?? 0))}`;
         filters.push(`[${previous}][v${index}]overlay=x='${overlayX}':y='${overlayY}':eof_action=pass:enable='gte(t,${start})*lt(t,${end})'[o${index}]`);
@@ -464,6 +500,7 @@ export function exportArgs(files: string[], clips: ExportClip[], width: number, 
         "18",
         "-pix_fmt",
         "yuv420p",
+        ...(outputMatrix === "bt709" ? ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"] : []),
         ...(audioLabels.length ? ["-c:a", "aac", "-b:a", "192k"] : []),
         "-r",
         String(fps),
@@ -832,6 +869,8 @@ export function createMediaCacheRouter() {
                 captionExport = { path: subtitleFile, style: body.captions.style };
             }
             for (const [index, clip] of clips.entries()) {
+                // JPEG 固定为 BT.601。
+                if (clip.type !== "audio") clip.sourceMatrix = clip.type === "image" ? "bt601" : await probeColorMatrix(files[index]);
                 const grade = clip.colorGrade;
                 if (!grade?.lutText || (!grade.look?.startsWith("custom:") && !grade.look?.startsWith("file:"))) continue;
                 const lut = path.join(cacheDir, `${id}-${index}.cube`);
