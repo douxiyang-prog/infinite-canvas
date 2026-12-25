@@ -1,7 +1,7 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { App, Button, InputNumber, Modal, Select } from "antd";
-import { Download, MoveHorizontal, Plus, Redo2, Scissors, Trash2, Undo2, ZoomIn, ZoomOut } from "lucide-react";
+import { Download, Eye, EyeOff, Lock, MoveHorizontal, Plus, Redo2, Scissors, Trash2, Undo2, ZoomIn, ZoomOut } from "lucide-react";
 import { nanoid } from "nanoid";
 
 import { cn } from "@/lib/utils";
@@ -9,26 +9,59 @@ import { probeMediaAudio } from "@/services/api/media-cache";
 import { useThemeStore } from "@/stores/use-theme-store";
 
 import { formatFrameTimecode, formatTimecode, readMediaDuration } from "./utils";
-import { clipPreviewVolume, clipSourceFrameAt } from "./clip-playback";
+import { clipPreviewVolume, clipSourceFrameAt, clipVideoOpacity } from "./clip-playback";
 import { availableAudioTrack, detachClipLink, linkedAudioClip, linkedClipIds } from "./linked-clips";
 import { audioTrackIds } from "./audio-tracks";
 import { clipPreviewFilter } from "./color-grade";
 import { ColorGradeInspector } from "./color-grade-inspector";
+import { normalizeCaptionStyle } from "./captions";
 import { getCachedWaveform } from "./waveform-cache";
 import { meterLevelFromWaveform } from "./meter-level";
 import type { MeterLevel } from "./level-meter";
 import { MasterMeter } from "./master-meter";
-import { clipsAfter, clipsBefore, clipsInRange, isDragIntent, moveClipGroup, removeUnlockedClips, rippleDeleteClips, shiftClipsAfter } from "./timeline-selection";
+import { captionsInRange, clipsAfter, clipsBefore, clipsInRange, isDragIntent, mixedMarqueeRows, moveClipGroup, removeUnlockedClips, rippleDeleteClips, shiftClipsAfter, timelineEndFrames } from "./timeline-selection";
 import { TimelineClipView } from "./timeline-clip";
 import { TimelineRuler } from "./timeline-ruler";
 import { TrackHeader } from "./track-header";
 import { TransportBar } from "./transport-bar";
-import { isAudioTrackId, type ReviewItem, type TimelineClip, type TimelineSpec } from "./types";
+import { isAudioTrackId, type CaptionBlock, type CaptionStyle, type ReviewItem, type TimelineClip, type TimelineSpec } from "./types";
 
 const videoTrackOrder = ["V1", "V2", "V3"] as const;
 const isAudioTrack = isAudioTrackId;
 const silentMeter: MeterLevel = { db: -60, peak: -60, clipped: false };
-const audioProbeCache = new Map<string, { hasAudio: boolean; channels: number; sampleRate: number }>();
+const audioProbeCache = new Map<string, { hasAudio: boolean; channels: number; sampleRate: number; sourceFps: number }>();
+
+async function probeBrowserVideoAudio(url?: string) {
+    if (!url) return false;
+    return await new Promise<boolean>((resolve) => {
+        const video = document.createElement("video");
+        let finished = false;
+        const finish = (hasAudio: boolean) => {
+            if (finished) return;
+            finished = true;
+            window.clearInterval(check);
+            window.clearTimeout(timeout);
+            video.pause();
+            video.removeAttribute("src");
+            video.load();
+            resolve(hasAudio);
+        };
+        const audioBytes = () => Number((video as HTMLVideoElement & { webkitAudioDecodedByteCount?: number }).webkitAudioDecodedByteCount || 0);
+        const check = window.setInterval(() => {
+            if (audioBytes() > 0 || (video.readyState >= 2 && video.currentTime > 0.6)) finish(audioBytes() > 0);
+        }, 100);
+        const timeout = window.setTimeout(() => finish(audioBytes() > 0), 2500);
+        video.preload = "auto";
+        video.muted = false;
+        video.volume = 0;
+        video.playsInline = true;
+        video.onloadedmetadata = () => {
+            void video.play().catch(() => finish(false));
+        };
+        video.onerror = () => finish(false);
+        video.src = url;
+    });
+}
 
 async function probeVideoAudio(item: ReviewItem) {
     if (item.hasAudio !== undefined) return item.hasAudio;
@@ -40,12 +73,10 @@ async function probeVideoAudio(item: ReviewItem) {
         audioProbeCache.set(key, result);
         return result.hasAudio;
     } catch {
-        throw new Error(tProbeFailure(item));
+        const hasAudio = await probeBrowserVideoAudio(item.url);
+        audioProbeCache.set(key, { hasAudio, channels: 0, sampleRate: 0, sourceFps: 0 });
+        return hasAudio;
     }
-}
-
-function tProbeFailure(item: ReviewItem) {
-    return `无法探测“${item.title}”是否包含音轨，请确认 Canvas Agent 已更新并在线`;
 }
 
 export type RoughCutHandle = {
@@ -79,7 +110,7 @@ export type RoughCutHandle = {
     selectClipsAt: (seconds: number, track?: string, additive?: boolean) => number;
     moveClips: (ids: string[], opts: { toSeconds?: number; offsetSeconds?: number; track?: string }) => number;
     trimClip: (id: string | undefined, opts: { inPointSeconds?: number; durationSeconds?: number }) => { clipId: string; start: number; duration: number; inPoint: number };
-    updateClip: (id: string, patch: Partial<Pick<TimelineClip, "start" | "duration" | "inPoint" | "speed" | "gainDb" | "fadeIn" | "fadeOut" | "colorGrade">>) => TimelineClip | null;
+    updateClip: (id: string, patch: Partial<Pick<TimelineClip, "start" | "duration" | "inPoint" | "speed" | "gainDb" | "fadeIn" | "fadeOut" | "videoFadeIn" | "videoFadeOut" | "videoFadeMode" | "colorGrade" | "transform">>) => TimelineClip | null;
     detachAudio: (id: string) => boolean;
     splitAtPlayhead: () => string;
     deleteClips: (ids: string[]) => number;
@@ -98,6 +129,7 @@ type RoughCutProps = {
     onTogglePreventPageZoom?: () => void;
     fps: number;
     timelineSpec?: TimelineSpec | null;
+    aspectRatio?: "16:9" | "9:16" | "1:1";
     trackLabels?: Partial<Record<TimelineClip["track"], string>>;
     onSelectItem: (id: string) => void;
     onActiveItemChange?: (id: string) => void;
@@ -105,10 +137,15 @@ type RoughCutProps = {
     onRequestReplace?: (itemId: string) => void;
     onSelectClip?: (clip: TimelineClip | null) => void;
     onExportXml?: () => void;
+    captions?: CaptionBlock[];
+    captionStyle?: CaptionStyle;
+    onCaptionChange?: (captions: CaptionBlock[]) => void;
+    onSelectCaption?: (caption: CaptionBlock | null) => void;
+    onAddCaption?: (start: number) => void;
 };
 
 export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function RoughCut(
-    { items, selectedItemId, active, mode = "rough", timelineHidden = false, preventPageZoom = true, onTogglePreventPageZoom, fps = 25, timelineSpec, trackLabels, onSelectItem, onActiveItemChange, onClipsChange, onRequestReplace, onSelectClip, onExportXml },
+    { items, selectedItemId, active, mode = "rough", timelineHidden = false, preventPageZoom = true, onTogglePreventPageZoom, fps = 25, timelineSpec, aspectRatio = "16:9", trackLabels, onSelectItem, onActiveItemChange, onClipsChange, onRequestReplace, onSelectClip, onExportXml, captions = [], captionStyle, onCaptionChange, onSelectCaption, onAddCaption },
     ref,
 ) {
     const { message } = App.useApp();
@@ -134,6 +171,10 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
     const [lockedTracks, setLockedTracks] = useState<Set<string>>(() => new Set());
     const [extraTracks, setExtraTracks] = useState<Set<"V2" | "V3">>(() => new Set());
     const [selectedTrack, setSelectedTrack] = useState<TimelineClip["track"] | null>(null);
+    const [selectedCaptionId, setSelectedCaptionId] = useState("");
+    const [selectedCaptionIds, setSelectedCaptionIds] = useState<Set<string>>(() => new Set());
+    const [captionTrackHidden, setCaptionTrackHidden] = useState(false);
+    const [captionTrackLocked, setCaptionTrackLocked] = useState(false);
     const [insertTrack, setInsertTrack] = useState<"auto" | TimelineClip["track"]>("auto");
     const [trackMeters, setTrackMeters] = useState<Record<string, MeterLevel>>({ A1: silentMeter, A2: silentMeter });
     const [masterMeters, setMasterMeters] = useState<[MeterLevel, MeterLevel]>([
@@ -161,12 +202,14 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
     const pxRef = useRef(pxPerFrame);
     const totalFramesRef = useRef(0);
     const programVideo = useRef<HTMLVideoElement>(null);
+    const programPictureRef = useRef<HTMLDivElement>(null);
     const programAudioRefs = useRef<Map<string, HTMLAudioElement>>(new Map());
     const programFrameRef = useRef<HTMLCanvasElement>(null);
     const programImageRef = useRef<HTMLImageElement>(null);
     const preloadVideoRef = useRef<HTMLVideoElement>(null);
     const lanesRef = useRef<HTMLDivElement>(null);
     const [frameHold, setFrameHold] = useState(false);
+    const [programContentBox, setProgramContentBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
     const lastProgramClipIdRef = useRef("");
     const pendingVideoSeekRef = useRef<number | null>(null);
     const videoSeekTimerRef = useRef(0);
@@ -224,7 +267,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                 next.delete(targetTrack);
                 return next;
             });
-            setSelectedClipIds(new Set(built[0] ? [built[0].id, ...built.filter((clip) => clip.linkId && clip.linkId === built[0].linkId).map((clip) => clip.id)] : []));
+            setSelectedClipIds(new Set(built[0] ? [built[0].id] : []));
             setPrimaryClipId(built[0]?.id ?? "");
             setPlayhead(0);
             setBuilding(false);
@@ -240,7 +283,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
     pxRef.current = pxPerFrame;
 
     const sourceItem = selectedItemId ? (itemById.get(selectedItemId) ?? null) : null;
-    const totalFrames = useMemo(() => Math.max(fps * 10, ...clips.map((clip) => clip.start + clip.duration)), [clips, fps]);
+    const totalFrames = useMemo(() => timelineEndFrames(clips, captions, fps), [clips, captions, fps]);
     totalFramesRef.current = totalFrames;
     const shownVideoTracks = useMemo(() => (["V3", "V2", "V1"] as const).filter((track) => track === "V1" || extraTracks.has(track as "V2" | "V3") || clips.some((clip) => clip.track === track)), [extraTracks, clips]);
     const trackRows: TimelineClip["track"][] = [...shownVideoTracks, ...audioTrackOrder];
@@ -260,6 +303,8 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
     );
     const activeAudioSignature = activeAudioClips.map((clip) => (clip ? `${clip.id}:${clip.itemId}:${clip.speed ?? 1}:${clip.gainDb ?? 0}:${clip.fadeIn ?? 0}:${clip.fadeOut ?? 0}` : "")).join("|");
     const editable = mode === "rough";
+    const activeCaption = captionTrackHidden ? undefined : captions.find((caption) => caption.start <= playhead && playhead < caption.end);
+    const effectiveCaptionStyle = normalizeCaptionStyle(captionStyle);
 
     useEffect(() => {
         setInsertTrack("auto");
@@ -284,22 +329,33 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         if (mode === "review" && activeClip) onActiveItemChange?.(activeClip.itemId);
     }, [mode, activeClip?.itemId, onActiveItemChange]);
     const timelineWidth = Math.max(900, totalFrames * pxPerFrame + 240);
+    const outputRatio = aspectRatio === "9:16" ? 9 / 16 : aspectRatio === "1:1" ? 1 : 16 / 9;
     const selectedClip = clips.find((clip) => clip.id === primaryClipId) ?? null;
 
     const selectOnly = (id: string) => {
         setSelectedTrack(null);
-        setSelectedClipIds(id ? linkedClipIds(clipsRef.current, [id]) : new Set());
+        setSelectedClipIds(id ? new Set([id]) : new Set());
         setPrimaryClipId(id);
+        if (id) {
+            setSelectedCaptionIds(new Set());
+            setSelectedCaptionId("");
+            onSelectCaption?.(null);
+        }
     };
 
     const selectClip = (id: string, additive: boolean) => {
         setSelectedTrack(null);
         if (!additive) {
+            if (selectedClipIds.has(id) && (selectedClipIds.size > 1 || selectedCaptionIds.size)) return;
+            setSelectedCaptionIds(new Set());
+            setSelectedCaptionId("");
+            onSelectCaption?.(null);
             selectOnly(id);
             return;
         }
-        const group = linkedClipIds(clipsRef.current, [id]);
-        const removing = [...group].every((groupId) => selectedClipIds.has(groupId));
+        setSelectedCaptionIds((previous) => new Set(previous));
+        const group = new Set([id]);
+        const removing = selectedClipIds.has(id);
         setSelectedClipIds((previous) => {
             const next = new Set(previous);
             group.forEach((groupId) => (removing ? next.delete(groupId) : next.add(groupId)));
@@ -312,6 +368,29 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         setSelectedTrack(null);
         setSelectedClipIds(new Set());
         setPrimaryClipId("");
+        setSelectedCaptionIds(new Set());
+        setSelectedCaptionId("");
+        onSelectCaption?.(null);
+    };
+
+    const selectCaption = (caption: CaptionBlock, additive: boolean) => {
+        setSelectedTrack(null);
+        if (!additive) {
+            if (selectedCaptionIds.has(caption.id) && (selectedCaptionIds.size > 1 || selectedClipIds.size)) return;
+            setSelectedClipIds(new Set());
+            setPrimaryClipId("");
+            setSelectedCaptionIds(new Set([caption.id]));
+            setSelectedCaptionId(caption.id);
+            onSelectCaption?.(caption);
+            return;
+        }
+        const next = new Set(selectedCaptionIds);
+        if (next.has(caption.id)) next.delete(caption.id);
+        else next.add(caption.id);
+        setSelectedCaptionIds(next);
+        setSelectedCaptionId(next.has(caption.id) ? caption.id : [...next][0] || "");
+        const primary = captions.find((item) => item.id === caption.id && next.has(item.id)) || captions.find((item) => next.has(item.id)) || null;
+        onSelectCaption?.(primary);
     };
 
     const pushHistory = () => {
@@ -431,11 +510,33 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
             video.removeEventListener("loadeddata", reveal);
             if (revealTimer) window.clearTimeout(revealTimer);
         };
-    }, [activeItem?.id, activeClip?.id, activeClip?.speed, activeClip?.gainDb, activeClip?.fadeIn, activeClip?.fadeOut]);
+    }, [activeItem?.id, activeClip?.id, activeClip?.speed, activeClip?.gainDb, activeClip?.fadeIn, activeClip?.fadeOut, activeClip?.transform, activeClip?.colorGrade]);
 
     useEffect(() => {
         if (activeItem?.importKind !== "video") setFrameHold(false);
     }, [activeItem?.id, activeItem?.importKind]);
+
+    useEffect(() => {
+        const picture = programPictureRef.current;
+        if (!picture) return;
+        const update = () => {
+            const rect = picture.getBoundingClientRect();
+            if (!rect.width || !rect.height) {
+                setProgramContentBox(null);
+                return;
+            }
+            const scale = Math.min(rect.width / outputRatio, rect.height);
+            const width = outputRatio * scale;
+            const height = scale;
+            setProgramContentBox({ left: (rect.width - width) / 2, top: (rect.height - height) / 2, width, height });
+        };
+        update();
+        const observer = new ResizeObserver(update);
+        observer.observe(picture);
+        return () => {
+            observer.disconnect();
+        };
+    }, [outputRatio, mode, timelineHidden]);
 
     useEffect(() => {
         audioTrackOrder.forEach((track, index) => {
@@ -506,7 +607,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                 audio.volume = clipPreviewVolume(audioClip, next);
                 if (audio.paused && audio.readyState >= 2) void audio.play().catch(() => {});
             });
-            if (clip && video && video.readyState >= 2 && !video.paused) {
+            if (clip && lastProgramClipIdRef.current === clip.id && video && video.readyState >= 2 && !video.paused) {
                 next = clip.start + (video.currentTime * fps - clip.inPoint) / (clip.speed ?? 1);
                 video.volume = mutedTracksRef.current.has(clip.track) || (soloTracksRef.current.size > 0 && !soloTracksRef.current.has(clip.track)) || linkedAudioClip(clipsRef.current, clip.id) ? 0 : clipPreviewVolume(clip, next);
                 if (next >= clip.start + clip.duration) {
@@ -731,18 +832,11 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
             updateClip: (id, patch) => {
                 const current = clipsRef.current.find((clip) => clip.id === id);
                 if (!current) return null;
-                const group = linkedClipIds(clipsRef.current, [id]);
-                if (
-                    [...group].some((clipId) => {
-                        const target = clipsRef.current.find((clip) => clip.id === clipId);
-                        return target && lockedTracksRef.current.has(target.track);
-                    })
-                )
-                    throw new Error(t("editor.rough.trackLocked"));
+                if (lockedTracksRef.current.has(current.track)) throw new Error(t("editor.rough.trackLocked"));
                 const next = { ...current, ...patch };
                 if (!Number.isFinite(next.speed ?? 1) || (next.speed ?? 1) <= 0) throw new Error("speed must be positive");
                 if (next.start < 0 || next.duration < 1 || next.inPoint < 0) throw new Error("invalid clip timing");
-                commitClips((previous) => previous.map((clip) => (group.has(clip.id) ? { ...clip, ...patch } : clip)));
+                commitClips((previous) => previous.map((clip) => (clip.id === id ? { ...clip, ...patch } : clip)));
                 return next;
             },
             detachAudio: (id) => {
@@ -833,7 +927,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
             }
         }
         commitClips((previous) => [...previous, ...additions]);
-        setSelectedClipIds(new Set(additions.map((entry) => entry.id)));
+        setSelectedClipIds(new Set([clip.id]));
         setPrimaryClipId(clip.id);
         message.success(t("editor.messages.addedTo", { track }));
     };
@@ -853,17 +947,8 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
             return;
         }
         const leftDuration = at - selectedClip.start;
-        const group = linkedClipIds(clipsRef.current, [selectedClip.id]);
-        if (
-            [...group].some((clipId) => {
-                const target = clipsRef.current.find((clip) => clip.id === clipId);
-                return target && lockedTracks.has(target.track);
-            })
-        ) {
-            message.warning(t("editor.rough.trackLocked"));
-            return;
-        }
-        const rightLink = selectedClip.linkId ? nanoid() : undefined;
+        const group = new Set([selectedClip.id]);
+        const rightLink = undefined;
         const rightClips = clipsRef.current.filter((clip) => group.has(clip.id)).map((clip) => ({ ...clip, id: nanoid(), start: at, duration: clip.duration - leftDuration, inPoint: clip.inPoint + leftDuration * (clip.speed ?? 1), linkId: rightLink }));
         commitClips((previous) => previous.map((clip) => (group.has(clip.id) ? { ...clip, duration: leftDuration } : clip)).concat(rightClips));
         setSelectedClipIds(new Set(rightClips.map((clip) => clip.id)));
@@ -889,14 +974,25 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
             }
             return;
         }
-        if (!selectedClipIds.size) return;
-        const linkedSelection = linkedClipIds(clipsRef.current, [...selectedClipIds]);
-        const removable = clipsRef.current.filter((clip) => linkedSelection.has(clip.id) && !lockedTracks.has(clip.track));
+        if (!selectedClipIds.size && !selectedCaptionIds.size) return;
+        if (selectedCaptionIds.size) {
+            if (captionTrackLocked) {
+                message.warning(t("editor.rough.trackLocked"));
+            } else {
+                onCaptionChange?.(captions.filter((caption) => !selectedCaptionIds.has(caption.id)));
+            }
+        }
+        if (!selectedClipIds.size) {
+            clearSelection();
+            return;
+        }
+        const selected = new Set(selectedClipIds);
+        const removable = clipsRef.current.filter((clip) => selected.has(clip.id) && !lockedTracks.has(clip.track));
         if (!removable.length) {
             message.warning(t("editor.rough.trackLocked"));
             return;
         }
-        if (removable.length < linkedSelection.size) message.warning(t("editor.rough.lockedSelectionSkipped"));
+        if (removable.length < selected.size) message.warning(t("editor.rough.lockedSelectionSkipped"));
         const removableIds = new Set(removable.map((clip) => clip.id));
         commitClips((previous) => removeUnlockedClips(previous, removableIds, lockedTracks));
         clearSelection();
@@ -904,8 +1000,8 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
 
     const rippleDelete = () => {
         if (!selectedClipIds.size || selectedTrack) return;
-        const linkedSelection = linkedClipIds(clipsRef.current, [...selectedClipIds]);
-        const removable = clipsRef.current.filter((clip) => linkedSelection.has(clip.id) && !lockedTracks.has(clip.track));
+        const selected = new Set(selectedClipIds);
+        const removable = clipsRef.current.filter((clip) => selected.has(clip.id) && !lockedTracks.has(clip.track));
         if (!removable.length) {
             message.warning(t("editor.rough.trackLocked"));
             return;
@@ -996,7 +1092,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
     };
 
     const moveClips = (ids: string[], opts: { toSeconds?: number; offsetSeconds?: number; track?: string }) => {
-        const wanted = linkedClipIds(clipsRef.current, ids.length ? ids : [...selectedClipIds]);
+        const wanted = new Set(ids.length ? ids : [...selectedClipIds]);
         const targets = clipsRef.current.filter((clip) => wanted.has(clip.id));
         if (!targets.length) throw new Error("没有可移动的片段");
         if (targets.some((clip) => lockedTracksRef.current.has(clip.track))) throw new Error(t("editor.rough.trackLocked"));
@@ -1048,14 +1144,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         const clip = clipsRef.current.find((item) => item.id === (id || primaryClipId));
         if (!clip) throw new Error("片段不存在");
         if (lockedTracksRef.current.has(clip.track)) throw new Error(t("editor.rough.trackLocked"));
-        const group = linkedClipIds(clipsRef.current, [clip.id]);
-        if (
-            [...group].some((clipId) => {
-                const target = clipsRef.current.find((item) => item.id === clipId);
-                return target && lockedTracksRef.current.has(target.track);
-            })
-        )
-            throw new Error(t("editor.rough.trackLocked"));
+        const group = new Set([clip.id]);
         let next = { ...clip };
         if (typeof opts.inPointSeconds === "number") {
             const inPoint = Math.round(opts.inPointSeconds * fps);
@@ -1086,15 +1175,8 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         const at = Math.round(playheadRef.current);
         if (at <= clip.start || at >= clip.start + clip.duration) throw new Error("播放头不在选中片段内");
         const leftDuration = at - clip.start;
-        const group = linkedClipIds(clipsRef.current, [clip.id]);
-        if (
-            [...group].some((clipId) => {
-                const target = clipsRef.current.find((item) => item.id === clipId);
-                return target && lockedTracksRef.current.has(target.track);
-            })
-        )
-            throw new Error(t("editor.rough.trackLocked"));
-        const rightLink = clip.linkId ? nanoid() : undefined;
+        const group = new Set([clip.id]);
+        const rightLink = undefined;
         const rights = clipsRef.current.filter((item) => group.has(item.id)).map((item) => ({ ...item, id: nanoid(), start: at, duration: item.duration - leftDuration, inPoint: item.inPoint + leftDuration * (item.speed ?? 1), linkId: rightLink }));
         commitClips((previous) => previous.map((item) => (group.has(item.id) ? { ...item, duration: leftDuration } : item)).concat(rights));
         const primaryRight = rights.find((item) => item.track === clip.track) ?? rights[0];
@@ -1104,7 +1186,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
     };
 
     const deleteClips = (ids: string[]) => {
-        const wanted = linkedClipIds(clipsRef.current, ids.length ? ids : [...selectedClipIds]);
+        const wanted = new Set(ids.length ? ids : [...selectedClipIds]);
         if (!wanted.size) throw new Error("没有可删除的片段");
         const count = clipsRef.current.filter((clip) => wanted.has(clip.id) && !lockedTracksRef.current.has(clip.track)).length;
         if (!count) throw new Error("片段不存在");
@@ -1126,18 +1208,44 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         const start = typeof opts.atSeconds === "number" ? Math.max(0, Math.round(opts.atSeconds * fps)) : clipsRef.current.filter((clip) => clip.track === track).reduce((max, clip) => Math.max(max, clip.start + clip.duration), 0);
         const clip: TimelineClip = { id: nanoid(), itemId: item.id, track, start, duration: frames, inPoint: 0, label: item.title, sourcePath: item.sourcePath };
         const additions: TimelineClip[] = [clip];
-        if (item.importKind === "video" && (await probeVideoAudio(item))) {
-            const audioTrack = availableAudioTrack([...clipsRef.current, clip], start, frames, lockedTracksRef.current);
-            if (audioTrack) {
-                clip.linkId = nanoid();
-                additions.push({ ...clip, id: nanoid(), track: audioTrack });
+        if (item.importKind === "video") {
+            try {
+                if (await probeVideoAudio(item)) {
+                    const audioTrack = availableAudioTrack([...clipsRef.current, clip], start, frames, lockedTracksRef.current);
+                    if (audioTrack) {
+                        clip.linkId = nanoid();
+                        additions.push({ ...clip, id: nanoid(), track: audioTrack });
+                    }
+                }
+            } catch (error) {
+                message.info(t("editor.messages.videoAddedWithoutAudio"));
             }
         }
         if (track === "V2" || track === "V3") setExtraTracks((previous) => new Set([...previous, track]));
         commitClips((previous) => [...previous, ...additions]);
-        setSelectedClipIds(new Set(additions.map((entry) => entry.id)));
+        setSelectedClipIds(new Set([clip.id]));
         setPrimaryClipId(clip.id);
+        setSelectedCaptionIds(new Set());
+        setSelectedCaptionIds(new Set());
+        setSelectedCaptionId("");
+        onSelectCaption?.(null);
         return { clipId: clip.id, track, start: start / fps, duration: frames / fps };
+    };
+
+    const dropMedia = async (event: ReactDragEvent<HTMLDivElement>, track: TimelineClip["track"]) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const itemId = event.dataTransfer.getData("application/x-infinite-canvas-media") || event.dataTransfer.getData("text/plain");
+        const item = itemById.get(itemId);
+        if (!item || item.kind !== "file" || !item.url) return;
+        const rect = lanesRef.current?.getBoundingClientRect();
+        const atSeconds = rect ? Math.max(0, (event.clientX - rect.left) / pxRef.current / fps) : undefined;
+        try {
+            const inserted = await insertMedia(item.id, { track, atSeconds });
+            message.success(t("editor.messages.addedTo", { track: inserted.track }));
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : t("editor.messages.addFailed"));
+        }
     };
 
     const snapFrame = (value: number, excludeIds?: Set<string> | string) => {
@@ -1164,7 +1272,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
             message.warning(t("editor.rough.trackLocked"));
             return;
         }
-        const groupIds = linkedClipIds(clipsRef.current, mode === "move" && selectedClipIds.has(clip.id) ? [...selectedClipIds] : [clip.id]);
+        const groupIds = mode === "move" && selectedClipIds.has(clip.id) ? new Set(selectedClipIds) : new Set([clip.id]);
         if (
             [...groupIds].some((id) => {
                 const target = clipsRef.current.find((item) => item.id === id);
@@ -1174,10 +1282,11 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
             message.warning(t("editor.rough.trackLocked"));
             return;
         }
-        if (groupIds.size === 1 && groupIds.has(clip.id)) selectOnly(clip.id);
+        if (groupIds.size === 1 && groupIds.has(clip.id) && !selectedCaptionIds.size) selectOnly(clip.id);
         else setPrimaryClipId(clip.id);
         const origins = new Map(clipsRef.current.filter((item) => groupIds.has(item.id)).map((item) => [item.id, { ...item }]));
         const minStart = Math.min(...[...origins.values()].map((item) => item.start));
+        const captionOrigins = selectedCaptionIds.size ? captions.filter((item) => selectedCaptionIds.has(item.id)).map((item) => ({ ...item })) : [];
         const startRow = trackRows.indexOf(clip.track);
         const startX = event.clientX;
         const startY = event.clientY;
@@ -1199,7 +1308,8 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
             if (mode === "move") {
                 record();
                 const target = snapFrame(minStart + delta, groupIds);
-                const nextDelta = Math.max(-minStart, target - minStart);
+                const combinedMinStart = Math.min(minStart, ...captionOrigins.map((item) => item.start));
+                const nextDelta = Math.max(-combinedMinStart, target - minStart);
                 let rowDelta = 0;
                 const container = lanesRef.current;
                 const originList = [...origins.values()];
@@ -1208,13 +1318,20 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                 const sameKind = videoOrigins.length === originList.length || audioOrigins.length === originList.length;
                 if (container && sameKind && originList.length) {
                     const rect = container.getBoundingClientRect();
-                    const targetRow = Math.max(0, Math.min(trackRows.length - 1, Math.floor((moveEvent.clientY - rect.top - 24) / 52)));
+                    const timelineRowOffset = 24 + (captions.length ? 52 : 0);
+                    const targetRow = Math.max(0, Math.min(trackRows.length - 1, Math.floor((moveEvent.clientY - rect.top - timelineRowOffset) / 52)));
                     const sameKindRows = trackRows.map((track, index) => (isAudioTrack(track) === audioOrigins.length > 0 ? index : -1)).filter((index) => index >= 0);
                     const minOriginRow = Math.min(...originList.map((item) => trackRows.indexOf(item.track)));
                     const maxOriginRow = Math.max(...originList.map((item) => trackRows.indexOf(item.track)));
                     rowDelta = Math.max(Math.min(...sameKindRows) - minOriginRow, Math.min(Math.max(...sameKindRows) - maxOriginRow, targetRow - startRow));
                 }
                 setClips((previous) => moveClipGroup(previous, origins, nextDelta, trackRows, rowDelta));
+                if (captionOrigins.length && !captionTrackLocked) {
+                    onCaptionChange?.(captions.map((item) => {
+                        const originCaption = captionOrigins.find((candidate) => candidate.id === item.id);
+                        return originCaption ? { ...originCaption, start: originCaption.start + nextDelta, end: originCaption.end + nextDelta } : item;
+                    }));
+                }
                 return;
             }
             if (mode === "trim-l") {
@@ -1249,7 +1366,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         const startX = event.clientX;
         const originFadeIn = clip.fadeIn ?? 0;
         const originFadeOut = clip.fadeOut ?? 0;
-        const group = linkedClipIds(clipsRef.current, [clip.id]);
+        const group = new Set([clip.id]);
         let recorded = false;
         const move = (moveEvent: PointerEvent) => {
             if (!recorded && Math.abs(moveEvent.clientX - startX) < 2) return;
@@ -1276,6 +1393,9 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
 
     const beginScrub = (event: ReactPointerEvent<HTMLDivElement>) => {
         event.preventDefault();
+        setSelectedCaptionIds(new Set());
+        setSelectedCaptionId("");
+        onSelectCaption?.(null);
         const element = event.currentTarget;
         const update = (clientX: number) => {
             const rect = element.getBoundingClientRect();
@@ -1322,9 +1442,9 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
             }
             const startFrame = Math.max(0, Math.floor(Math.min(startX, endX) / pxRef.current));
             const endFrame = Math.max(0, Math.ceil(Math.max(startX, endX) / pxRef.current));
-            const minRow = Math.max(0, Math.floor(Math.min(startY, endY) / 52));
-            const maxRow = Math.min(trackRows.length - 1, Math.max(0, Math.floor(Math.max(startY, endY) / 52)));
-            const hit = clipsInRange(clipsRef.current, { startFrame, endFrame, minRow, maxRow }, trackRows);
+            const { hitsCaptions, minRow, maxRow } = mixedMarqueeRows(startY, endY, captions.length > 0, trackRows.length);
+            const captionIds = hitsCaptions ? captionsInRange(captions, startFrame, endFrame).map((caption) => caption.id) : [];
+            const hit = maxRow >= minRow ? clipsInRange(clipsRef.current, { startFrame, endFrame, minRow, maxRow }, trackRows) : [];
             const ids = hit.map((clip) => clip.id);
             if (additive) {
                 setSelectedClipIds((previous) => new Set([...previous, ...ids]));
@@ -1332,9 +1452,34 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                 setSelectedClipIds(new Set(ids));
             }
             setPrimaryClipId(ids[0] || "");
+            const selectedCaptions = additive ? new Set([...selectedCaptionIds, ...captionIds]) : new Set(captionIds);
+            setSelectedCaptionIds(selectedCaptions);
+            const primaryCaption = captions.find((caption) => selectedCaptions.has(caption.id)) || null;
+            setSelectedCaptionId(primaryCaption?.id || "");
+            onSelectCaption?.(primaryCaption);
         };
         window.addEventListener("pointermove", move);
         window.addEventListener("pointerup", up);
+    };
+
+    const snapCaptionFrame = (value: number, captionId: string) => {
+        const candidates = [
+            0,
+            Math.round(playheadRef.current),
+            ...clipsRef.current.flatMap((clip) => [clip.start, clip.start + clip.duration]),
+            ...captions.filter((caption) => caption.id !== captionId).flatMap((caption) => [caption.start, caption.end]),
+        ];
+        const threshold = 6 / Math.max(0.5, pxRef.current);
+        let best = Math.round(value);
+        let distance = threshold;
+        for (const candidate of candidates) {
+            const delta = Math.abs(candidate - value);
+            if (delta < distance) {
+                distance = delta;
+                best = candidate;
+            }
+        }
+        return best;
     };
 
     useEffect(() => {
@@ -1382,8 +1527,16 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                 remove();
             } else if (editable && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
                 event.preventDefault();
-                setSelectedClipIds(new Set(clipsRef.current.map((clip) => clip.id)));
-                setPrimaryClipId(clipsRef.current[0]?.id ?? "");
+                if (selectedCaptionIds.size) {
+                    const ids = new Set(captions.map((caption) => caption.id));
+                    setSelectedCaptionIds(ids);
+                    const primary = captions[0] || null;
+                    setSelectedCaptionId(primary?.id || "");
+                    onSelectCaption?.(primary);
+                } else {
+                    setSelectedClipIds(new Set(clipsRef.current.map((clip) => clip.id)));
+                    setPrimaryClipId(clipsRef.current[0]?.id ?? "");
+                }
             } else if (event.key === "Escape") {
                 clearSelection();
             } else if (event.key === "ArrowLeft") {
@@ -1473,7 +1626,8 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                         <span className="shrink-0 tabular-nums text-stone-500 dark:text-stone-400">{formatTimecode(playhead / fps, fps)}</span>
                     </div>
                     <div className="editor-program-monitor relative min-h-0 flex-1">
-                        <div className="editor-program-picture">
+                        <div ref={programPictureRef} className="editor-program-picture">
+                            <div className="editor-program-canvas" style={programContentBox ? { left: programContentBox.left, top: programContentBox.top, width: programContentBox.width, height: programContentBox.height, right: "auto", bottom: "auto" } : { aspectRatio: String(outputRatio) }}>
                             {activeItem?.kind === "placeholder" ? (
                                 <div className="flex h-full flex-col items-center justify-center gap-1 text-sm text-stone-500">
                                     <span>{t("editor.rough.notUploaded")}</span>
@@ -1481,14 +1635,32 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                                 </div>
                             ) : activeItem?.importKind === "video" && activeItem.url ? (
                                 <>
-                                    <video ref={programVideo} playsInline className="h-full w-full bg-black object-contain" style={{ filter: clipPreviewFilter(activeClip?.colorGrade) }} />
-                                    <canvas ref={programFrameRef} className={cn("pointer-events-none absolute inset-0 h-full w-full bg-black object-contain", frameHold ? "opacity-100" : "opacity-0")} />
+                                    <video ref={programVideo} playsInline className="editor-program-media" style={{ filter: clipPreviewFilter(activeClip?.colorGrade), opacity: activeClip ? clipVideoOpacity(activeClip, playhead) : 1, transform: `translate(${(activeClip?.transform?.x ?? 0) * 100}%, ${(activeClip?.transform?.y ?? 0) * 100}%) scale(${activeClip?.transform?.scale ?? 1})` }} />
+                                    <canvas ref={programFrameRef} className={cn("editor-program-media pointer-events-none", frameHold ? "opacity-100" : "opacity-0")} style={{ filter: clipPreviewFilter(activeClip?.colorGrade), opacity: frameHold && activeClip ? clipVideoOpacity(activeClip, playhead) : 0, transform: `translate(${(activeClip?.transform?.x ?? 0) * 100}%, ${(activeClip?.transform?.y ?? 0) * 100}%) scale(${activeClip?.transform?.scale ?? 1})` }} />
                                 </>
                             ) : activeItem?.importKind === "image" && activeItem.url ? (
-                                <img ref={programImageRef} src={activeItem.url} alt={activeItem.title} className="h-full w-full bg-black object-contain" style={{ filter: clipPreviewFilter(activeClip?.colorGrade) }} />
+                                <img ref={programImageRef} src={activeItem.url} alt={activeItem.title} className="editor-program-media" style={{ filter: clipPreviewFilter(activeClip?.colorGrade), opacity: activeClip ? clipVideoOpacity(activeClip, playhead) : 1, transform: `translate(${(activeClip?.transform?.x ?? 0) * 100}%, ${(activeClip?.transform?.y ?? 0) * 100}%) scale(${activeClip?.transform?.scale ?? 1})` }} />
                             ) : (
                                 <div className="flex h-full items-center justify-center text-sm text-stone-600">{t("editor.rough.previewHint")}</div>
                             )}
+                            {activeCaption ? (
+                                <div
+                                    className="pointer-events-none absolute max-w-[84%] -translate-x-1/2 -translate-y-1/2 whitespace-pre-line text-center leading-tight"
+                                    style={{
+                                        left: `${effectiveCaptionStyle.x * 100}%`,
+                                        top: `${effectiveCaptionStyle.y * 100}%`,
+                                        color: effectiveCaptionStyle.color,
+                                        fontFamily: effectiveCaptionStyle.fontFamily,
+                                        fontSize: Math.max(10, effectiveCaptionStyle.fontSize * ((programContentBox?.height ?? 720) / 720)),
+                                        fontWeight: effectiveCaptionStyle.bold ? 700 : 400,
+                                        textShadow: effectiveCaptionStyle.shadow ? "0 2px 6px rgba(0,0,0,.85)" : "none",
+                                        WebkitTextStroke: effectiveCaptionStyle.outline ? `2px ${effectiveCaptionStyle.outlineColor}` : undefined,
+                                    }}
+                                >
+                                    {activeCaption.text}
+                                </div>
+                            ) : null}
+                            </div>
                         </div>
                         <MasterMeter levels={masterMeters} />
                     </div>
@@ -1576,6 +1748,9 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                     <button type="button" className="flex items-center gap-1 rounded px-1.5 py-1 text-[10px] hover:bg-black/5 dark:hover:bg-white/10" title={t("editor.rough.insertGap")} onClick={() => setGapOpen(true)}>
                         <MoveHorizontal className="size-3.5" /> {t("editor.rough.insertGap")}
                     </button>
+                    <button type="button" className="rounded px-1.5 py-1 text-[10px] text-amber-400 hover:bg-amber-500/10" title={t("editor.captions.addAtPlayhead")} onClick={() => onAddCaption?.(playheadRef.current)}>
+                        {t("editor.captions.add")}
+                    </button>
                     <button type="button" className="flex items-center gap-1 rounded px-1.5 py-1 text-[10px] hover:bg-black/5 disabled:opacity-30 dark:hover:bg-white/10" title={t("editor.rough.exportXml")} disabled={!clips.length} onClick={onExportXml}>
                         <Download className="size-3.5" /> XML
                     </button>
@@ -1606,9 +1781,17 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                     </button>
                 </div>
                 <div className="min-h-0 flex-1 overflow-auto">
-                    <div className="relative flex" style={{ width: timelineWidth + 128 }}>
-                        <div className="w-32 shrink-0">
+                    <div className="relative flex" style={{ width: timelineWidth + 176 }}>
+                        <div className="sticky left-0 z-30 w-44 shrink-0 border-r border-[var(--editor-stroke)] bg-[var(--editor-panel)] shadow-[4px_0_8px_rgba(0,0,0,0.08)]">
                             <div className="h-6 border-b border-stone-200 dark:border-stone-800" />
+                            {captions.length ? (
+                                <div className={cn("editor-track-header", captionTrackHidden && "editor-track-header-hidden")} role="button" onClick={() => onSelectCaption?.(selectedCaptionId ? captions.find((caption) => caption.id === selectedCaptionId) || null : null)}>
+                                    <span className="editor-track-kind bg-amber-700">C</span>
+                                    <span className="min-w-0 flex-1">{t("editor.captions.title")}</span>
+                                    <button type="button" className={cn("editor-track-visibility", captionTrackLocked && "editor-track-lock-on")} title={t(captionTrackLocked ? "editor.rough.unlockTrack" : "editor.rough.lockTrack")} onClick={(event) => { event.stopPropagation(); setCaptionTrackLocked((value) => !value); }}><Lock className="size-3" /></button>
+                                    <button type="button" className="editor-track-visibility" title={t(captionTrackHidden ? "editor.rough.showTrack" : "editor.rough.hideTrack")} onClick={(event) => { event.stopPropagation(); setCaptionTrackHidden((value) => !value); }}>{captionTrackHidden ? <EyeOff className="size-3" /> : <Eye className="size-3" />}</button>
+                                </div>
+                            ) : null}
                             {trackRows.map((track) => {
                                 const hidden = hiddenTracks.has(track);
                                 const muted = mutedTracks.has(track);
@@ -1672,6 +1855,98 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                         </div>
                         <div ref={lanesRef} className="relative min-w-0 flex-1" style={{ width: timelineWidth }}>
                             <TimelineRuler labels={labels} secondWidth={secondWidth} inFrame={inFrame} outFrame={outFrame} pxPerFrame={pxPerFrame} fps={fps} minorDivisions={minorDivisions} gridStyle={gridStyle} onPointerDown={beginScrub} />
+                            {captions.length ? (
+                                <div className={cn("editor-timeline-lane editor-caption-lane", captionTrackHidden && "opacity-20", captionTrackLocked && "editor-timeline-lane-locked")} onPointerDown={beginMarquee}>
+                                    {captions.map((caption) => (
+                                        <button
+                                            key={caption.id}
+                                            type="button"
+                                            className={cn("editor-caption-block", selectedCaptionIds.has(caption.id) && "editor-caption-block-selected")}
+                                            style={{ left: caption.start * pxPerFrame, width: Math.max(24, (caption.end - caption.start) * pxPerFrame) }}
+                                            onPointerDown={(event) => {
+                                                event.stopPropagation();
+                                                const additive = event.ctrlKey || event.metaKey || event.shiftKey;
+                                                selectCaption(caption, additive);
+                                                if (additive) return;
+                                                if (!editable || captionTrackLocked) return;
+                                                if ([...selectedClipIds].some((id) => {
+                                                    const selected = clipsRef.current.find((item) => item.id === id);
+                                                    return selected && lockedTracksRef.current.has(selected.track);
+                                                })) {
+                                                    message.warning(t("editor.rough.trackLocked"));
+                                                    return;
+                                                }
+                                                const startX = event.clientX;
+                                                const origins = captions.filter((item) => selectedCaptionIds.has(item.id) || item.id === caption.id).map((item) => ({ ...item }));
+                                                const draggedOrigins = selectedCaptionIds.has(caption.id) ? origins : [{ ...caption }];
+                                                const origin = draggedOrigins.find((item) => item.id === caption.id) || { ...caption };
+                                                const clipOrigins = selectedClipIds.size ? new Map(clipsRef.current.filter((item) => selectedClipIds.has(item.id)).map((item) => [item.id, { ...item }])) : new Map();
+                                                const move = (moveEvent: PointerEvent) => {
+                                                    const delta = Math.round((moveEvent.clientX - startX) / pxPerFrame);
+                                                    const start = Math.max(0, snapCaptionFrame(origin.start + delta, caption.id));
+                                                    const boundedDelta = start - origin.start;
+                                                    const combinedMinStart = Math.min(...draggedOrigins.map((item) => item.start), ...[...clipOrigins.values()].map((item) => item.start));
+                                                    const earliestDelta = Math.max(-combinedMinStart, boundedDelta);
+                                                    onCaptionChange?.(captions.map((item) => {
+                                                        const moved = draggedOrigins.find((candidate) => candidate.id === item.id);
+                                                        return moved ? { ...moved, start: moved.start + earliestDelta, end: moved.end + earliestDelta } : item;
+                                                    }));
+                                                    if (clipOrigins.size) setClips((previous) => moveClipGroup(previous, clipOrigins, earliestDelta, trackRows, 0));
+                                                };
+                                                const up = () => {
+                                                    window.removeEventListener("pointermove", move);
+                                                    window.removeEventListener("pointerup", up);
+                                                };
+                                                window.addEventListener("pointermove", move);
+                                                window.addEventListener("pointerup", up);
+                                            }}
+                                            title={caption.text}
+                                        >
+                                            {caption.text}
+                                            <span
+                                                className="editor-caption-trim editor-caption-trim-left"
+                                                onPointerDown={(event) => {
+                                                    event.stopPropagation();
+                                                    if (captionTrackLocked) return;
+                                                    if (!selectedCaptionIds.has(caption.id)) selectCaption(caption, false);
+                                                    const startX = event.clientX;
+                                                    const origin = { ...caption };
+                                                    const move = (moveEvent: PointerEvent) => {
+                                                        const start = Math.min(origin.end - 1, Math.max(0, snapCaptionFrame(origin.start + Math.round((moveEvent.clientX - startX) / pxPerFrame), caption.id)));
+                                                        onCaptionChange?.(captions.map((item) => item.id === caption.id ? { ...origin, start } : item));
+                                                    };
+                                                    const up = () => {
+                                                        window.removeEventListener("pointermove", move);
+                                                        window.removeEventListener("pointerup", up);
+                                                    };
+                                                    window.addEventListener("pointermove", move);
+                                                    window.addEventListener("pointerup", up);
+                                                }}
+                                            />
+                                            <span
+                                                className="editor-caption-trim editor-caption-trim-right"
+                                                onPointerDown={(event) => {
+                                                    event.stopPropagation();
+                                                    if (captionTrackLocked) return;
+                                                    if (!selectedCaptionIds.has(caption.id)) selectCaption(caption, false);
+                                                    const startX = event.clientX;
+                                                    const origin = { ...caption };
+                                                    const move = (moveEvent: PointerEvent) => {
+                                                        const end = Math.max(origin.start + 1, snapCaptionFrame(origin.end + Math.round((moveEvent.clientX - startX) / pxPerFrame), caption.id));
+                                                        onCaptionChange?.(captions.map((item) => item.id === caption.id ? { ...origin, end } : item));
+                                                    };
+                                                    const up = () => {
+                                                        window.removeEventListener("pointermove", move);
+                                                        window.removeEventListener("pointerup", up);
+                                                    };
+                                                    window.addEventListener("pointermove", move);
+                                                    window.addEventListener("pointerup", up);
+                                                }}
+                                            />
+                                        </button>
+                                    ))}
+                                </div>
+                            ) : null}
                             {trackRows.map((track) => {
                                 const hidden = hiddenTracks.has(track);
                                 const audio = isAudioTrack(track);
@@ -1681,6 +1956,13 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                                         className={cn("editor-timeline-lane", hidden && "opacity-40", lockedTracks.has(track) && "editor-timeline-lane-locked", selectedTrack === track && "editor-timeline-lane-selected")}
                                         style={undefined}
                                         onPointerDown={beginMarquee}
+                                        onDragOver={(event) => {
+                                            const itemId = event.dataTransfer.types.includes("application/x-infinite-canvas-media") ? event.dataTransfer.getData("application/x-infinite-canvas-media") : "";
+                                            if (!itemId && !event.dataTransfer.types.includes("text/plain")) return;
+                                            event.preventDefault();
+                                            event.dataTransfer.dropEffect = "copy";
+                                        }}
+                                        onDrop={(event) => void dropMedia(event, track)}
                                     >
                                         {clips
                                             .filter((clip) => clip.track === track)

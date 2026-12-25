@@ -64,7 +64,7 @@ function convertToMov(input: string, output: string) {
 }
 
 function probeMediaHasAudio(source?: string, url?: string) {
-    return new Promise<{ hasAudio: boolean; channels: number; sampleRate: number }>((resolve, reject) => {
+    return new Promise<{ hasAudio: boolean; channels: number; sampleRate: number; sourceFps: number }>((resolve, reject) => {
         const input = source || url;
         if (!input) {
             reject(new Error("缺少媒体地址"));
@@ -72,7 +72,7 @@ function probeMediaHasAudio(source?: string, url?: string) {
         }
         const ffmpeg = findFfmpeg();
         const ffprobe = path.basename(ffmpeg).toLowerCase() === "ffmpeg.exe" ? path.join(path.dirname(ffmpeg), "ffprobe.exe") : "ffprobe";
-        const child = spawn(ffprobe, ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=channels,sample_rate", "-of", "json", input], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+        const child = spawn(ffprobe, ["-v", "error", "-show_entries", "stream=codec_type,channels,sample_rate,avg_frame_rate,r_frame_rate", "-of", "json", input], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
         let stdout = "";
         let stderr = "";
         const timer = setTimeout(() => {
@@ -85,9 +85,9 @@ function probeMediaHasAudio(source?: string, url?: string) {
         child.stderr.on("data", (chunk) => {
             stderr += String(chunk);
         });
-        child.once("error", (error) => {
+        child.once("error", () => {
             clearTimeout(timer);
-            reject(new Error(`无法启动 ffprobe：${error.message}`));
+            probeMediaHasAudioWithFfmpeg(ffmpeg, input).then(resolve, reject);
         });
         child.once("close", (code) => {
             clearTimeout(timer);
@@ -96,12 +96,49 @@ function probeMediaHasAudio(source?: string, url?: string) {
                 return;
             }
             try {
-                const parsed = JSON.parse(stdout) as { streams?: Array<{ channels?: number | string; sample_rate?: number | string }> };
-                const stream = parsed.streams?.[0];
-                resolve({ hasAudio: Boolean(stream), channels: Number(stream?.channels) || 0, sampleRate: Number(stream?.sample_rate) || 0 });
+                const parsed = JSON.parse(stdout) as { streams?: Array<{ codec_type?: string; channels?: number | string; sample_rate?: number | string; avg_frame_rate?: string; r_frame_rate?: string }> };
+                const audio = parsed.streams?.find((stream) => stream.codec_type === "audio");
+                const video = parsed.streams?.find((stream) => stream.codec_type === "video");
+                const rate = video?.avg_frame_rate || video?.r_frame_rate || "0/1";
+                const [numerator, denominator] = rate.split("/").map(Number);
+                resolve({ hasAudio: Boolean(audio), channels: Number(audio?.channels) || 0, sampleRate: Number(audio?.sample_rate) || 0, sourceFps: denominator ? numerator / denominator : 0 });
             } catch {
                 reject(new Error("无法解析 ffprobe 音频信息"));
             }
+        });
+    });
+}
+
+export function parseFfmpegAudioProbe(stderr: string) {
+    const match = stderr.match(/Audio:\s*[^,\n]+,\s*(\d+)\s*Hz,\s*([^,\n]+)/i);
+    if (!match) return null;
+    const layout = match[2].toLowerCase();
+    const channels = layout.includes("stereo") ? 2 : layout.includes("mono") ? 1 : layout.match(/^(\d+)\s*channels/) ? Number(layout.match(/^(\d+)\s*channels/)?.[1]) : 0;
+    const fpsMatch = stderr.match(/Video:[^\n]*?(\d+(?:\.\d+)?)\s*fps/i);
+    return { hasAudio: true, channels, sampleRate: Number(match[1]) || 0, sourceFps: Number(fpsMatch?.[1]) || 0 };
+}
+
+function probeMediaHasAudioWithFfmpeg(ffmpeg: string, input: string) {
+    return new Promise<{ hasAudio: boolean; channels: number; sampleRate: number; sourceFps: number }>((resolve, reject) => {
+        const child = spawn(ffmpeg, ["-hide_banner", "-i", input, "-map", "0:a:0", "-frames:a", "1", "-f", "null", "-"], { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+        let stderr = "";
+        const timer = setTimeout(() => {
+            child.kill();
+            reject(new Error("媒体探测超时"));
+        }, 30_000);
+        child.stderr.on("data", (chunk) => {
+            stderr += String(chunk);
+        });
+        child.once("error", (error) => {
+            clearTimeout(timer);
+            reject(new Error(`无法启动 ffmpeg：${error.message}`));
+        });
+        child.once("close", () => {
+            clearTimeout(timer);
+            const parsed = parseFfmpegAudioProbe(stderr);
+            if (parsed) resolve(parsed);
+            else if (/matches no streams|does not contain any stream|stream map.*does not match any/i.test(stderr)) resolve({ hasAudio: false, channels: 0, sampleRate: 0, sourceFps: Number(stderr.match(/Video:[^\n]*?(\d+(?:\.\d+)?)\s*fps/i)?.[1]) || 0 });
+            else reject(new Error(stderr.trim().split("\n").slice(-2).join(" ") || "媒体探测失败"));
         });
     });
 }
@@ -221,6 +258,9 @@ type ExportClip = {
     gainDb?: number;
     fadeIn?: number;
     fadeOut?: number;
+    videoFadeIn?: number;
+    videoFadeOut?: number;
+    videoFadeMode?: "dip-to-black" | "cross-dissolve";
     colorGrade?: {
         enabled?: boolean;
         look?: string;
@@ -241,6 +281,12 @@ type ExportClip = {
         highlightsLevel?: number;
         fade?: number;
     };
+    transform?: {
+        scale?: number;
+        x?: number;
+        y?: number;
+        opacity?: number;
+    };
 };
 
 async function downloadTo(url: string, output: string) {
@@ -249,7 +295,22 @@ async function downloadTo(url: string, output: string) {
     await pipeline(Readable.fromWeb(response.body as never), fs.createWriteStream(output));
 }
 
-export function exportArgs(files: string[], clips: ExportClip[], width: number, height: number, fps: number, duration: number, output: string) {
+type CaptionExport = { path: string; style: { fontFamily?: string; fontSize?: number; bold?: boolean; color?: string; outlineColor?: string; outline?: boolean; shadow?: boolean; x?: number; y?: number; align?: "left" | "center" | "right" } };
+
+export function escapeFfmpegFilterPath(value: string) {
+    return value.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
+}
+
+export function assCaptionPosition(style: CaptionExport["style"], width: number, height: number) {
+    const fontSize = Math.max(8, Math.round((style.fontSize || 64) * (height / 720)));
+    return {
+        x: Math.round(Math.max(0, Math.min(1, style.x ?? 0.5)) * width),
+        y: Math.round(Math.max(0, Math.min(1, style.y ?? 0.8)) * height),
+        fontSize,
+    };
+}
+
+export function exportArgs(files: string[], clips: ExportClip[], width: number, height: number, fps: number, duration: number, output: string, captionExport?: CaptionExport) {
     const inputs: string[] = [];
     for (const [index, clip] of clips.entries()) {
         const file = files[index];
@@ -261,6 +322,7 @@ export function exportArgs(files: string[], clips: ExportClip[], width: number, 
     }
     const filters: string[] = [`color=c=black:s=${width}x${height}:r=${fps}:d=${duration}[base]`];
     const audioLabels: string[] = [];
+    const dipFades: Array<{ start: number; duration: number; direction: "in" | "out" }> = [];
     let previous = "base";
     clips.forEach((clip, index) => {
         const start = Math.max(0, clip.timelineStart);
@@ -290,7 +352,20 @@ export function exportArgs(files: string[], clips: ExportClip[], width: number, 
             return;
         }
         const grade = clip.colorGrade;
-        const videoFilters = [`[${index}:v]setpts=(PTS-STARTPTS)/${Math.max(0.25, Math.min(4, clip.speed || 1))}+${start}/TB`, `scale=${width}:${height}:force_original_aspect_ratio=decrease`, `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`, "setsar=1"];
+        const transform = clip.transform || {};
+        const scale = Math.max(0.1, Math.min(4, transform.scale ?? 1));
+        const videoFilters = [`[${index}:v]setpts=(PTS-STARTPTS)/${Math.max(0.25, Math.min(4, clip.speed || 1))}+${start}/TB`, `scale=${width}:${height}:force_original_aspect_ratio=increase`, `crop=${width}:${height}`, `scale=trunc(iw*${scale}/2)*2:trunc(ih*${scale}/2)*2`, "setsar=1"];
+        if ((transform.opacity ?? 1) < 1) videoFilters.push(`format=rgba,colorchannelmixer=aa=${Math.max(0, Math.min(1, transform.opacity ?? 1))}`);
+        const videoFadeIn = Math.max(0, Math.min(clip.duration, clip.videoFadeIn ?? 0));
+        const videoFadeOut = Math.max(0, Math.min(clip.duration, clip.videoFadeOut ?? 0));
+        if ((videoFadeIn > 0 || videoFadeOut > 0) && (clip.videoFadeMode || "dip-to-black") === "cross-dissolve") {
+            if (!videoFilters.some((filter) => filter.startsWith("format=rgba"))) videoFilters.push("format=rgba");
+            if (videoFadeIn > 0) videoFilters.push(`fade=t=in:st=${start}:d=${videoFadeIn}:alpha=1`);
+            if (videoFadeOut > 0) videoFilters.push(`fade=t=out:st=${Math.max(start, start + clip.duration - videoFadeOut)}:d=${videoFadeOut}:alpha=1`);
+        } else {
+            if (videoFadeIn > 0) dipFades.push({ start, duration: videoFadeIn, direction: "in" });
+            if (videoFadeOut > 0) dipFades.push({ start: Math.max(start, start + clip.duration - videoFadeOut), duration: videoFadeOut, direction: "out" });
+        }
         if (grade?.enabled !== false && grade) {
             videoFilters.push(
                 `eq=brightness=${Math.max(-1, Math.min(1, (Math.pow(2, grade.exposure || 0) - 1) * 0.6))}:contrast=${Math.max(0.1, 1 + (grade.contrast || 0) / 100)}:saturation=${Math.max(0, 1 + (grade.saturation || 0) / 100)}`,
@@ -328,18 +403,50 @@ export function exportArgs(files: string[], clips: ExportClip[], width: number, 
             if (grade.look === "cool-night" && strength) videoFilters.push(`eq=saturation=${1 - 0.12 * strength}:brightness=${-0.08 * strength},colorbalance=rs=${-0.04 * strength}:bs=${0.1 * strength}`);
             if (grade.look === "mono" && strength) videoFilters.push(`eq=saturation=${1 - strength}:contrast=${1 + 0.1 * strength}`);
             if (grade.lutPath && (grade.look?.startsWith("custom:") || grade.look?.startsWith("file:"))) {
-                videoFilters.push(`lut3d=file='${grade.lutPath.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}:interp=tetrahedral'`);
+                const lutStrength = Math.max(0, Math.min(1, (grade.lookIntensity ?? 100) / 100));
+                const lutInput = `lut${index}in`;
+                const lutOriginal = `lut${index}original`;
+                const lutOriginalRgb = `lut${index}originalrgb`;
+                const lutOutput = `lut${index}output`;
+                if (lutStrength < 1) {
+                    filters.push(
+                        `${videoFilters.join(",")}split=2[${lutInput}][${lutOriginal}]`,
+                        `[${lutInput}]format=gbrp,lut3d=file='${escapeFfmpegFilterPath(grade.lutPath)}':interp=tetrahedral[${lutOutput}]`,
+                        `[${lutOriginal}]format=gbrp[${lutOriginalRgb}]`,
+                        `[${lutOriginalRgb}][${lutOutput}]blend=all_expr='A*(1-${lutStrength})+B*${lutStrength}':shortest=1[clip${index}lut]`,
+                    );
+                } else {
+                    filters.push(`${videoFilters.join(",")},format=gbrp,lut3d=file='${escapeFfmpegFilterPath(grade.lutPath)}':interp=tetrahedral[clip${index}lut]`);
+                }
+                videoFilters.length = 0;
+                filters.push(`[clip${index}lut]format=yuv444p[v${index}]`);
             }
             if (grade.fade) {
                 const lift = Math.max(0, Math.min(0.2, grade.fade / 500));
                 videoFilters.push(`colorbalance=rs=${lift}:gs=${lift}:bs=${lift}:rm=${lift}:gm=${lift}:bm=${lift}:rh=${lift}:gh=${lift}:bh=${lift}`);
             }
         }
-        filters.push(`${videoFilters.join(",")}[v${index}]`);
-        filters.push(`[${previous}][v${index}]overlay=0:0:eof_action=pass:enable='gte(t,${start})*lt(t,${end})'[o${index}]`);
+        if (videoFilters.length) filters.push(`${videoFilters.join(",")}[v${index}]`);
+        const overlayX = `(main_w-overlay_w)/2+${width}*${Math.max(-2, Math.min(2, transform.x ?? 0))}`;
+        const overlayY = `(main_h-overlay_h)/2+${height}*${Math.max(-2, Math.min(2, transform.y ?? 0))}`;
+        filters.push(`[${previous}][v${index}]overlay=x='${overlayX}':y='${overlayY}':eof_action=pass:enable='gte(t,${start})*lt(t,${end})'[o${index}]`);
         previous = `o${index}`;
     });
-    if (audioLabels.length) filters.push(`${audioLabels.join("")}amix=inputs=${audioLabels.length}:duration=longest:normalize=0,apad=whole_dur=${duration}[mix]`);
+    dipFades.sort((a, b) => a.start - b.start).forEach((fade, index) => {
+        const next = `dip${index}`;
+        filters.push(`[${previous}]fade=t=${fade.direction}:st=${fade.start}:d=${fade.duration}:color=black[${next}]`);
+        previous = next;
+    });
+    if (captionExport) {
+        const file = captionExport.path.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'");
+        filters.push(`[${previous}]subtitles=filename='${file}'[captioned]`);
+        previous = "captioned";
+    }
+    if (audioLabels.length === 1) {
+        filters.push(`${audioLabels[0]}apad=pad_dur=${duration},atrim=0:${duration}[mix]`);
+    } else if (audioLabels.length > 1) {
+        filters.push(`${audioLabels.join("")}amix=inputs=${audioLabels.length}:duration=longest:normalize=0,apad=pad_dur=${duration},atrim=0:${duration}[mix]`);
+    }
     return [
         "-hide_banner",
         "-y",
@@ -663,6 +770,7 @@ export function createMediaCacheRouter() {
             duration?: number;
             format?: string;
             name?: string;
+            captions?: { blocks: Array<{ start: number; end: number; text: string }>; style: CaptionExport["style"] };
         };
         const clips = (body.clips || []).filter((clip) => clip.duration > 0 && (clip.source || clip.url));
         if (!clips.length) return void res.status(422).json({ ok: false, error: "没有可导出的片段" });
@@ -690,16 +798,50 @@ export function createMediaCacheRouter() {
                 tempFiles.push(temp);
                 files.push(temp);
             }
+            let captionExport: CaptionExport | undefined;
+            if (body.captions?.blocks.length) {
+                const subtitleFile = path.join(cacheDir, `${id}.ass`);
+                const assTime = (frames: number) => {
+                    const ms = Math.round((frames / fps) * 1000);
+                    const h = Math.floor(ms / 3_600_000);
+                    const m = Math.floor((ms % 3_600_000) / 60_000);
+                    const s = Math.floor((ms % 60_000) / 1000);
+                    return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(Math.round((ms % 1000) / 10)).padStart(2, "0")}`;
+                };
+                const captionStyle = body.captions.style;
+                const position = assCaptionPosition(captionStyle, width, height);
+                const primary = (captionStyle.color || "#ffffff").replace("#", "").match(/../g)?.reverse().join("").toUpperCase() || "FFFFFF";
+                const outline = captionStyle.outlineColor?.replace("#", "").match(/../g)?.reverse().join("").toUpperCase() || "000000";
+                const content = [
+                    "[Script Info]",
+                    "ScriptType: v4.00+",
+                    `PlayResX: ${width}`,
+                    `PlayResY: ${height}`,
+                    "WrapStyle: 0",
+                    "",
+                    "[V4+ Styles]",
+                    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+                    `Style: Canvas,${captionStyle.fontFamily || "Arial"},${position.fontSize},&H00${primary},&H000000FF,&H00${outline},&H64000000,${captionStyle.bold ? -1 : 0},0,0,0,100,100,0,0,1,${captionStyle.outline === false ? 0 : 2},${captionStyle.shadow ? 2 : 0},5,0,0,0,1`,
+                    "",
+                    "[Events]",
+                    "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+                    ...body.captions.blocks.map((block) => `Dialogue: 0,${assTime(block.start)},${assTime(block.end)},Canvas,,0,0,0,,{\\an5\\pos(${position.x},${position.y})\\q2}${block.text.trim().replace(/\r?\n/g, "\\N")}`),
+                ].join("\n");
+                fs.writeFileSync(subtitleFile, content, "utf8");
+                tempFiles.push(subtitleFile);
+                captionExport = { path: subtitleFile, style: body.captions.style };
+            }
             for (const [index, clip] of clips.entries()) {
                 const grade = clip.colorGrade;
                 if (!grade?.lutText || (!grade.look?.startsWith("custom:") && !grade.look?.startsWith("file:"))) continue;
                 const lut = path.join(cacheDir, `${id}-${index}.cube`);
                 fs.writeFileSync(lut, grade.lutText, "utf8");
+                if (!fs.existsSync(lut) || fs.statSync(lut).size === 0) throw new Error(`LUT 临时文件创建失败：${grade.lutName || index + 1}`);
                 tempFiles.push(lut);
                 grade.lutPath = lut;
             }
             await new Promise<void>((resolve, reject) => {
-                const child = spawn(findFfmpeg(), exportArgs(files, clips, width, height, fps, duration, output), { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+                const child = spawn(findFfmpeg(), exportArgs(files, clips, width, height, fps, duration, output, captionExport), { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
                 let tail = "";
                 child.stderr.on("data", (chunk) => {
                     tail = (tail + chunk).slice(-2000);

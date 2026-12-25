@@ -1,7 +1,62 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { exportArgs } from "./media-cache.js";
+import { assCaptionPosition, escapeFfmpegFilterPath, exportArgs, parseFfmpegAudioProbe } from "./media-cache.js";
+
+test("parses ffmpeg audio probe metadata without ffprobe", () => {
+    assert.deepEqual(parseFfmpegAudioProbe("Stream #0:0: Video: h264, 25 fps\nStream #0:1: Audio: aac, 48000 Hz, stereo, fltp"), { hasAudio: true, channels: 2, sampleRate: 48000, sourceFps: 25 });
+    assert.deepEqual(parseFfmpegAudioProbe("Stream #0:0: Video: h264, 29.97 fps\nStream #0:1: Audio: pcm_s16le, 44100 Hz, mono"), { hasAudio: true, channels: 1, sampleRate: 44100, sourceFps: 29.97 });
+});
+
+test("maps caption center coordinates into the export resolution", () => {
+    assert.deepEqual(assCaptionPosition({ x: 0.6, y: 0.5, fontSize: 64 }, 1920, 1080), { x: 1152, y: 540, fontSize: 96 });
+});
+
+test("escapes Windows LUT paths for ffmpeg filter graphs", () => {
+    assert.equal(escapeFfmpegFilterPath("C:\\Users\\小明\\cache dir\\cinema.cube"), "C\\:/Users/小明/cache dir/cinema.cube");
+});
+
+test("applies clip transform to export filters", () => {
+    const args = exportArgs(
+        ["video.mp4"],
+        [{ type: "video", sourceIn: 0, timelineStart: 0, duration: 2, transform: { scale: 1.25, x: 0.1, y: -0.05, opacity: 0.6 } }],
+        1920,
+        1080,
+        25,
+        2,
+        "transform.mp4",
+    );
+    const graph = String(args[args.indexOf("-filter_complex") + 1]);
+    assert.match(graph, /scale=trunc\(iw\*1\.25\/2\)\*2/);
+    assert.match(graph, /force_original_aspect_ratio=increase,crop=1920:1080/);
+    assert.match(graph, /colorchannelmixer=aa=0\.6/);
+    assert.match(graph, /overlay=x='.*1920\*0\.1.*1080\*-0\.05/);
+});
+
+test("applies video fades separately from audio fades", () => {
+    const args = exportArgs(
+        ["video.mp4"],
+        [{ type: "video", sourceIn: 0, timelineStart: 0, duration: 2, videoFadeIn: 0.5, videoFadeOut: 0.5, videoFadeMode: "cross-dissolve" }],
+        1920,
+        1080,
+        25,
+        2,
+        "fade.mp4",
+    );
+    const graph = String(args[args.indexOf("-filter_complex") + 1]);
+    assert.match(graph, /fade=t=in:st=0:d=0\.5:alpha=1/);
+    assert.match(graph, /fade=t=out:st=1\.5:d=0\.5:alpha=1/);
+    assert.doesNotMatch(graph, /afade=/);
+});
+
+test("uses dip to black by default and dissolve only when requested", () => {
+    const blackArgs = exportArgs(["video.mp4"], [{ type: "video", sourceIn: 0, timelineStart: 0, duration: 2, videoFadeIn: 0.5 }], 1280, 720, 25, 2, "black.mp4");
+    const blackGraph = String(blackArgs[blackArgs.indexOf("-filter_complex") + 1]);
+    assert.match(blackGraph, /fade=t=in:st=0:d=0\.5:color=black/);
+    assert.doesNotMatch(blackGraph, /:alpha=1/);
+    const dissolveArgs = exportArgs(["video.mp4"], [{ type: "video", sourceIn: 0, timelineStart: 0, duration: 2, videoFadeIn: 0.5, videoFadeMode: "cross-dissolve" }], 1280, 720, 25, 2, "dissolve.mp4");
+    assert.match(String(dissolveArgs[dissolveArgs.indexOf("-filter_complex") + 1]), /fade=t=in:st=0:d=0\.5:alpha=1/);
+});
 
 test("export graph mixes linked audio with speed gain and fades", () => {
     const args = exportArgs(
@@ -36,6 +91,25 @@ test("export graph keeps silent video export valid", () => {
     assert.doesNotMatch(args.join(" "), /amix=/);
 });
 
+test("export graph maps a single audio stream without amix", () => {
+    const args = exportArgs(
+        ["video.mp4", "video.mp4"],
+        [
+            { type: "video", sourceIn: 0, timelineStart: 0, duration: 2 },
+            { type: "audio", sourceIn: 0, timelineStart: 0, duration: 2 },
+        ],
+        1280,
+        720,
+        25,
+        2,
+        "single-audio.mp4",
+    );
+    const graph = String(args[args.indexOf("-filter_complex") + 1]);
+    assert.doesNotMatch(graph, /amix=/);
+    assert.match(graph, /\[a1\]apad=pad_dur=2,atrim=0:2\[mix\]/);
+    assert.match(args.join(" "), /-map \[mix\]/);
+});
+
 test("export graph applies a custom 3D LUT file", () => {
     const args = exportArgs(
         ["input.mp4"],
@@ -54,4 +128,13 @@ test("export graph applies a custom 3D LUT file", () => {
     );
     const graph = String(args[args.indexOf("-filter_complex") + 1]);
     assert.match(graph, /lut3d=file=/);
+    assert.match(graph, /lut3d=file='C\\:\/cache\/cinema\.cube':interp=tetrahedral/);
+    assert.match(graph, /format=gbrp,lut3d=/);
+    assert.match(graph, /format=yuv444p/);
+});
+
+test("applies custom LUT intensity by blending against the original image", () => {
+    const args = exportArgs(["input.mp4"], [{ type: "video", timelineStart: 0, duration: 1, sourceIn: 0, colorGrade: { look: "custom:look", lookIntensity: 50, lutPath: "C:\\cache\\look.cube" } }], 1280, 720, 25, 1, "out.mp4");
+    const graph = String(args[args.indexOf("-filter_complex") + 1]);
+    assert.match(graph, /blend=all_expr='A\*\(1-0\.5\)\+B\*0\.5'/);
 });

@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { clipPreviewVolume, clipSourceFrameAt } from "./clip-playback";
+import { clipPreviewVolume, clipSourceFrameAt, clipVideoOpacity } from "./clip-playback";
+import { captionsToSrt, captionsToVtt, parseCaptionFile } from "./captions";
 import { clipPreviewFilter, DEFAULT_COLOR_GRADE, hasColorGrade } from "./color-grade";
 import { availableAudioTrack, detachClipLink, linkedClipIds } from "./linked-clips";
 import { waveformClipPath } from "./waveform-render";
 import { meterLevelFromWaveform } from "./meter-level";
-import { isDragIntent, moveClipGroup, removeUnlockedClips, rippleDeleteClips, shiftClipsAfter } from "./timeline-selection";
+import { captionsInRange, isDragIntent, mixedMarqueeRows, moveClipGroup, removeUnlockedClips, rippleDeleteClips, shiftClipsAfter, timelineEndFrames } from "./timeline-selection";
 import type { TimelineClip } from "./types";
 
 const base: TimelineClip = {
@@ -19,6 +20,14 @@ const base: TimelineClip = {
 };
 
 describe("clip playback effects", () => {
+    test("imports and exports subtitle tracks with frame timing", () => {
+        const parsed = parseCaptionFile("1\n00:00:01,000 --> 00:00:03,500\nHello\nworld", 25);
+        assert.equal(parsed.length, 1);
+        assert.equal(parsed[0].start, 25);
+        assert.equal(parsed[0].end, 88);
+        assert.match(captionsToSrt(parsed, 25), /00:00:01,000 --> 00:00:03,520/);
+        assert.match(captionsToVtt(parsed, 25), /^WEBVTT/);
+    });
     test("builds preview filters only for an edited color grade", () => {
         assert.equal(hasColorGrade(DEFAULT_COLOR_GRADE), false);
         assert.equal(clipPreviewFilter({ ...DEFAULT_COLOR_GRADE, exposure: 0.5 }).includes("brightness"), true);
@@ -29,6 +38,20 @@ describe("clip playback effects", () => {
         const withCube = clipPreviewFilter({ ...DEFAULT_COLOR_GRADE, look: "file:test", lutText: cube, lookIntensity: 100 });
         assert.match(withCube, /sepia/);
         assert.notEqual(withCube, clipPreviewFilter(DEFAULT_COLOR_GRADE));
+    });
+    test("selects clips and captions crossed by one marquee", () => {
+        const range = mixedMarqueeRows(10, 130, true, 3);
+        assert.equal(range.hitsCaptions, true);
+        assert.equal(range.minRow, 0);
+        assert.equal(range.maxRow, 1);
+        const captions = [
+            { id: "caption-1", start: 20, end: 60, text: "one" },
+            { id: "caption-2", start: 100, end: 140, text: "two" },
+        ];
+        assert.deepEqual(captionsInRange(captions, 30, 90).map((caption) => caption.id), ["caption-1"]);
+    });
+    test("extends timeline duration to the end of caption content", () => {
+        assert.equal(timelineEndFrames([base], [{ id: "caption-1", start: 100, end: 300, text: "long" }], 25), 300);
     });
     test("maps timeline frames through clip speed", () => {
         assert.equal(clipSourceFrameAt(base, 24), 48);
@@ -43,6 +66,13 @@ describe("clip playback effects", () => {
         assert.ok(Math.abs(clipPreviewVolume(clip, 72) - Math.pow(10, -6 / 20)) < 0.00001);
         assert.equal(clipPreviewVolume({ ...clip, gainDb: 0 }, 120), 0.5);
         assert.equal(clipPreviewVolume({ ...clip, gainDb: 12 }, 72), 1);
+    });
+
+    test("applies video fades without changing audio gain", () => {
+        const clip = { ...base, transform: { scale: 1, x: 0, y: 0, opacity: 0.8 }, videoFadeIn: 24, videoFadeOut: 24 };
+        assert.equal(clipVideoOpacity(clip, 24), 0);
+        assert.equal(clipVideoOpacity(clip, 36), 0.4);
+        assert.equal(clipVideoOpacity(clip, 132), 0.4);
     });
 
     test("moves audio clips within A1 and A2 without crossing into video", () => {
@@ -100,6 +130,18 @@ describe("clip playback effects", () => {
         const detached = detachClipLink([video, audio], "video");
         assert.equal(detached[0].linkId, undefined);
         assert.equal(detached[1].linkId, undefined);
+    });
+
+    test("edits linked video and audio independently", () => {
+        const video = { ...base, id: "video", linkId: "linked-1" };
+        const audio = { ...base, id: "audio", track: "A1" as const, linkId: "linked-1" };
+        const moved = moveClipGroup([video, audio], new Map([["video", video]]), 25, ["V1", "V2", "V3", "A1", "A2"], 1);
+        assert.equal(moved.find((clip) => clip.id === "video")?.track, "V2");
+        assert.equal(moved.find((clip) => clip.id === "video")?.start, 49);
+        assert.equal(moved.find((clip) => clip.id === "audio")?.start, 24);
+        const removed = removeUnlockedClips([video, audio], new Set(["audio"]), new Set());
+        assert.equal(removed.length, 1);
+        assert.equal(removed[0].linkId, undefined);
     });
 
     test("chooses an available audio track for linked sound", () => {

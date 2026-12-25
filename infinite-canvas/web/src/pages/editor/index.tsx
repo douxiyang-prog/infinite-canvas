@@ -10,7 +10,7 @@ import { CgtwStatusTag } from "@/components/cgtw/cgtw-status-tag";
 import { cn } from "@/lib/utils";
 import { fetchCgtwFacets, fetchCgtwFiles, fetchCgtwProjects, fetchCgtwSession, cgtwFileUrl, type CgtwFileEntry, type CgtwTask } from "@/services/api/cgtw";
 import { canvasFileUrl } from "@/services/api/files";
-import { clearAgentMediaCache, getAgentMediaCacheConfig, setAgentMediaCacheDirectory } from "@/services/api/media-cache";
+import { clearAgentMediaCache, getAgentMediaCacheConfig, probeMediaAudio, setAgentMediaCacheDirectory } from "@/services/api/media-cache";
 import { completeEditorAgentCommand, fetchEditorAgentCommands, heartbeatEditorAgent, registerEditorAgent, unregisterEditorAgent, updateEditorAgentState, type EditorAgentCommand } from "@/services/api/editor-agent";
 import { selectAgentProjectDirectory, selectAgentProjectSaveFile, writeAgentProjectFile } from "@/services/api/media-cache";
 import { uploadMediaFile } from "@/services/file-storage";
@@ -23,6 +23,8 @@ import { audioTrackIds } from "./audio-tracks";
 import { executeEditorAgentCommand } from "./editor-agent-commands";
 import { AttributesInspector } from "./attributes-inspector";
 import { ColorGradeInspector } from "./color-grade-inspector";
+import { CaptionInspector } from "./caption-inspector";
+import { captionsToSrt, captionsToVtt, DEFAULT_CAPTION_STYLE, parseCaptionFile } from "./captions";
 import { buildFcpXml, parseFcpXml } from "./fcp-xml";
 import { openXmlFile, saveXmlFile } from "./fcp-io";
 import { chooseProjectDirectory, decodeProjectFile, encodeProjectFile, openProjectFile, PROJECT_FILE_EXTENSION, saveProjectFile, saveProjectToDirectory, type ProjectDirectoryHandle, type ProjectFileHandle } from "./project-file";
@@ -32,7 +34,7 @@ import { ProjectFileDialog } from "./project-file-dialog";
 import { ShotVersions, VersionPickerDialog, type ShotVersion } from "./shot-versions";
 import { EditorSubmitDialog } from "./submit-dialog";
 import { EDITOR_FPS, fetchEpisodeTasks, formatBytes, formatTimecode, groupByShot, mapLimit, mergeReviewItems, withCgtwFilePaths } from "./utils";
-import { isAudioTrackId, type EditorProjectMeta, type EditorTimeline, type MediaGroup, type ReviewItem, type ReviewNote, type TimelineClip, type TimelineProject, type TimelineSpec, type TimelineTrack } from "./types";
+import { isAudioTrackId, type CaptionBlock, type CaptionStyle, type EditorProjectMeta, type EditorTimeline, type MediaGroup, type ReviewItem, type ReviewNote, type TimelineClip, type TimelineProject, type TimelineSpec, type TimelineTrack } from "./types";
 
 type EpisodeState = { tasks?: CgtwTask[]; loading: boolean; expanded: boolean };
 type ProjectMeta = EditorProjectMeta;
@@ -79,11 +81,17 @@ export default function EditorPage() {
     const [attributesOpen, setAttributesOpen] = useState(true);
     const [timelineHidden, setTimelineHidden] = useState(false);
     const [preventPageZoom, setPreventPageZoom] = useState(() => localStorage.getItem("infinite-canvas:editor:prevent-page-zoom") !== "0");
-    const [rightTab, setRightTab] = useState<"attributes" | "notes" | "cache">("attributes");
+    const [rightTab, setRightTab] = useState<"attributes" | "notes" | "versions" | "captions" | "cache">("attributes");
     const [selectedClip, setSelectedClip] = useState<TimelineClip | null>(null);
+    const [selectedCaption, setSelectedCaption] = useState<CaptionBlock | null>(null);
+    const [captions, setCaptions] = useState<CaptionBlock[]>([]);
+    const [captionStyle, setCaptionStyle] = useState<CaptionStyle>(DEFAULT_CAPTION_STYLE);
+    const captionFileRef = useRef<HTMLInputElement>(null);
     const [approvals, setApprovals] = useState<Record<string, "pending" | "approved">>({});
     const [project, setProject] = useState<ProjectMeta | null>(null);
     const [editorFps, setEditorFps] = useState(EDITOR_FPS);
+    const [aspectRatio, setAspectRatio] = useState<"16:9" | "9:16" | "1:1">("16:9");
+    const [outputResolution, setOutputResolution] = useState<"3840x2160" | "2160x3840" | "1920x1080" | "1280x720" | "1080x1080">("1920x1080");
     const [saveState, setSaveState] = useState<"idle" | "saved" | "unsaved" | "error">("idle");
     const [timelineRevision, setTimelineRevision] = useState(0);
     const [timelines, setTimelines] = useState<EditorTimeline[]>([]);
@@ -182,6 +190,19 @@ export default function EditorPage() {
         return [...groups.entries()].map(([eps, tasks]) => ({ eps, tasks })).sort((a, b) => a.eps.localeCompare(b.eps, undefined, { numeric: true }));
     }, [filteredTasks.data]);
     const current = items.find((item) => item.id === currentId) ?? null;
+    useEffect(() => {
+        if (!current || current.kind !== "file" || current.importKind !== "video" || current.sourceFps) return;
+        let cancelled = false;
+        void probeMediaAudio({ source: current.sourcePath, url: current.url })
+            .then((metadata) => {
+                if (cancelled || !metadata.sourceFps) return;
+                setItems((previous) => previous.map((item) => item.id === current.id ? { ...item, sourceFps: metadata.sourceFps, hasAudio: metadata.hasAudio, audioChannels: metadata.channels, audioSampleRate: metadata.sampleRate } : item));
+            })
+            .catch(() => undefined);
+        return () => {
+            cancelled = true;
+        };
+    }, [current?.id, current?.sourceFps, current?.sourcePath, current?.url]);
     const replaceItem = items.find((item) => item.id === replaceItemId) ?? null;
     const detailItem = selectedClip ? (items.find((item) => item.id === selectedClip.itemId) ?? current) : current;
     const detailApproval = detailItem ? (approvals[detailItem.id] ?? "pending") : "pending";
@@ -786,6 +807,8 @@ export default function EditorPage() {
         setTimelines([...session.timelines]);
         setActiveTimelineId(session.activeTimelineId);
         setNotes([...session.notes]);
+        setCaptions(session.captions);
+        setCaptionStyle(session.captionStyle || DEFAULT_CAPTION_STYLE);
         setApprovals({ ...session.approvals });
         setMode(session.mode);
         setCurrentId(session.currentId);
@@ -820,6 +843,8 @@ export default function EditorPage() {
         hydratingRef.current = true;
         restoringRef.current = true;
         setEditorFps(value.fps > 0 ? value.fps : EDITOR_FPS);
+        setAspectRatio(value.aspectRatio || "16:9");
+        setOutputResolution(value.resolution || "1920x1080");
         const meta: ProjectMeta = {
             id: value.id || nanoid(),
             title: value.title || t("editor.project.untitled"),
@@ -835,6 +860,8 @@ export default function EditorPage() {
         setMediaGroups(value.mediaGroups || []);
         setExpandedGroups(new Set());
         setNotes(value.notes || []);
+        setCaptions(value.captions || []);
+        setCaptionStyle(value.captionStyle || DEFAULT_CAPTION_STYLE);
         setApprovals(value.approvals || {});
         setMode(value.mode || "rough");
         setCurrentId(value.selectedItemId || "");
@@ -887,9 +914,13 @@ export default function EditorPage() {
             projectCode: meta.projectCode,
             eps: meta.eps,
             fps: editorFps,
+            aspectRatio,
+            resolution: outputResolution,
             mediaGroups,
             tracks,
             clips,
+            captions,
+            captionStyle,
             timelines: savedTimelines,
             activeTimelineId: currentTimelineId,
             notes,
@@ -1059,6 +1090,8 @@ export default function EditorPage() {
             timelines,
             activeTimelineId,
             notes,
+            captions,
+            captionStyle,
             approvals,
             mode,
             currentId,
@@ -1070,7 +1103,7 @@ export default function EditorPage() {
             fileName: projectFileName,
             fps: editorFps,
         });
-    }, [project, items, mediaGroups, timelines, activeTimelineId, notes, approvals, mode, currentId, filters, keyword, leftTab, saveState, timelineSpec, projectFileName, sessionSyncTick, editorFps]);
+    }, [project, items, mediaGroups, timelines, activeTimelineId, notes, captions, captionStyle, approvals, mode, currentId, filters, keyword, leftTab, saveState, timelineSpec, projectFileName, sessionSyncTick, editorFps, aspectRatio, outputResolution]);
 
     const syncTimelineSession = () => {
         if (!sessionReadyRef.current || hydratingRef.current) return;
@@ -1078,6 +1111,8 @@ export default function EditorPage() {
         if (!player) return;
         useEditorSessionStore.getState().setSession({
             clips: player.getClips(),
+            captions,
+            captionStyle,
             playhead: player.getPlayhead(),
             hiddenTracks: player.getHiddenTracks(),
             mutedTracks: player.getMutedTracks(),
@@ -1140,7 +1175,7 @@ export default function EditorPage() {
         if (hydratingRef.current || restoringRef.current || !projectRef.current) return;
         dirtyRef.current = true;
         setSaveState("unsaved");
-    }, [project?.id, project?.title, items, mediaGroups, notes, approvals, mode, currentId, timelineSpec, timelineRevision, timelines, activeTimelineId]);
+    }, [project?.id, project?.title, items, mediaGroups, notes, captions, captionStyle, approvals, mode, currentId, timelineSpec, timelineRevision, timelines, activeTimelineId]);
 
     useEffect(() => {
         dirtyRef.current = saveState === "unsaved";
@@ -1258,8 +1293,19 @@ export default function EditorPage() {
     const renderMediaItem = (item: ReviewItem) => (
         <div
             key={item.id}
+            draggable={item.kind === "file" && Boolean(item.url)}
             data-editor-active-version={currentId === item.id ? "true" : undefined}
             className={cn("group flex items-center gap-1 rounded px-1.5 py-1 text-xs", currentId === item.id ? "bg-amber-500/10" : "hover:bg-black/5 dark:hover:bg-white/5")}
+            onDragStart={(event) => {
+                if (item.kind !== "file" || !item.url) {
+                    event.preventDefault();
+                    return;
+                }
+                event.dataTransfer.effectAllowed = "copy";
+                event.dataTransfer.setData("application/x-infinite-canvas-media", item.id);
+                event.dataTransfer.setData("text/plain", item.id);
+                setCurrentId(item.id);
+            }}
         >
             <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setCurrentId(item.id)}>
                 <div className="truncate text-stone-700 dark:text-stone-200">
@@ -1592,6 +1638,54 @@ export default function EditorPage() {
                 </button>
                 <button type="button" className="editor-header-button" disabled={!current} onClick={() => setSubmitOpen(true)}>
                     {t("editor.header.submit")}
+                </button>
+                <input
+                    ref={captionFileRef}
+                    className="hidden"
+                    type="file"
+                    accept=".srt,.vtt,text/vtt,application/x-subrip"
+                    onChange={async (event) => {
+                        const file = event.target.files?.[0];
+                        if (!file) return;
+                        const parsed = parseCaptionFile(await file.text(), editorFps);
+                        setCaptions(parsed);
+                        setSelectedCaption(parsed[0] || null);
+                        setSaveState("unsaved");
+                        event.target.value = "";
+                    }}
+                />
+                <button type="button" className="editor-header-button" onClick={() => captionFileRef.current?.click()}>{t("editor.captions.import")}</button>
+                <button
+                    type="button"
+                    className="editor-header-button"
+                    disabled={!captions.length}
+                    onClick={() => {
+                        const blob = new Blob([captionsToSrt(captions, editorFps)], { type: "application/x-subrip;charset=utf-8" });
+                        const url = URL.createObjectURL(blob);
+                        const link = document.createElement("a");
+                        link.href = url;
+                        link.download = `${project?.title || "captions"}.srt`;
+                        link.click();
+                        URL.revokeObjectURL(url);
+                    }}
+                >
+                    {t("editor.captions.exportSrt")}
+                </button>
+                <button
+                    type="button"
+                    className="editor-header-button"
+                    disabled={!captions.length}
+                    onClick={() => {
+                        const blob = new Blob([captionsToVtt(captions, editorFps)], { type: "text/vtt;charset=utf-8" });
+                        const url = URL.createObjectURL(blob);
+                        const link = document.createElement("a");
+                        link.href = url;
+                        link.download = `${project?.title || "captions"}.vtt`;
+                        link.click();
+                        URL.revokeObjectURL(url);
+                    }}
+                >
+                    {t("editor.captions.exportVtt")}
                 </button>
                 {session.data?.loggedIn ? (
                     <Button
@@ -1994,6 +2088,7 @@ export default function EditorPage() {
                         preventPageZoom={preventPageZoom}
                         onTogglePreventPageZoom={togglePreventPageZoom}
                         fps={editorFps}
+                        aspectRatio={aspectRatio}
                         items={items}
                         selectedItemId={currentId}
                         active
@@ -2006,7 +2101,26 @@ export default function EditorPage() {
                             syncTimelineSession();
                         }}
                         onRequestReplace={setReplaceItemId}
-                        onSelectClip={setSelectedClip}
+                        onSelectClip={(clip) => {
+                            setSelectedClip(clip);
+                            if (clip) setSelectedCaption(null);
+                        }}
+                        captions={captions}
+                        captionStyle={captionStyle}
+                        onSelectCaption={(caption) => {
+                            setSelectedCaption(caption);
+                            if (caption) {
+                                setSelectedClip(null);
+                                setRightTab("captions");
+                            }
+                        }}
+                        onCaptionChange={setCaptions}
+                        onAddCaption={(start) => {
+                            const caption = { id: nanoid(), start, end: Math.min(start + Math.round(editorFps * 2.5), playerRef.current ? Math.max(start + 1, (playerRef.current.getClips().reduce((max, clip) => Math.max(max, clip.start + clip.duration), 0))) : start + Math.round(editorFps * 2.5)), text: t("editor.captions.newText") };
+                            setCaptions((current) => [...current, caption]);
+                            setSelectedCaption(caption);
+                            setSelectedClip(null);
+                        }}
                         onExportXml={() => void exportFcpXml()}
                     />
                 </section>
@@ -2020,6 +2134,8 @@ export default function EditorPage() {
                                         [
                                             ["attributes", t("editor.attributes.tabsAttributes")],
                                             ["notes", t("editor.notes")],
+                                            ["versions", t("editor.versions.tab")],
+                                            ["captions", t("editor.captions.title")],
                                             ["cache", t("editor.attributes.tabsCache")],
                                         ] as const
                                     ).map(([tab, label]) => (
@@ -2029,12 +2145,6 @@ export default function EditorPage() {
                                     ))}
                                     {rightTab === "notes" ? <span className="text-[10px] text-stone-400">{currentNotes.length}</span> : null}
                                 </div>
-                                <ShotVersions
-                                    item={detailItem}
-                                    onPick={(version) => {
-                                        if (detailItem) void importShotVersion(detailItem, version, "pool");
-                                    }}
-                                />
                             </>
                         ) : null}
                         <div className="min-h-0 flex-1 overflow-auto">
@@ -2047,6 +2157,18 @@ export default function EditorPage() {
                                         setSelectedClip((current) => (current ? { ...current, colorGrade } : current));
                                     }}
                                 />
+                            ) : rightTab === "captions" ? (
+                                <CaptionInspector
+                                    caption={selectedCaption}
+                                    style={captionStyle}
+                                    onChange={(patch) => {
+                                        if (!selectedCaption) return;
+                                        const next = { ...selectedCaption, ...patch };
+                                        setSelectedCaption(next);
+                                        setCaptions((current) => current.map((item) => item.id === selectedCaption.id ? next : item));
+                                    }}
+                                    onStyleChange={setCaptionStyle}
+                                />
                             ) : rightTab === "attributes" ? (
                                 <AttributesInspector
                                     item={selectedClip ? detailItem : null}
@@ -2054,6 +2176,8 @@ export default function EditorPage() {
                                     project={{
                                         title: project?.title || t("editor.project.untitled"),
                                         fps: editorFps,
+                                        aspectRatio,
+                                        resolution: outputResolution,
                                         tracks: (["V1", "V2", "V3", "A1", "A2"] as TimelineTrack["id"][]).map((id) => ({ id, kind: isAudioTrackId(id) ? "audio" : "video", visible: true })),
                                     }}
                                     timeline={activeTimeline}
@@ -2064,6 +2188,14 @@ export default function EditorPage() {
                                         setEditorFps(fps);
                                         setSaveState("unsaved");
                                     }}
+                                    onSequenceChange={(patch) => {
+                                        if (patch.aspectRatio) {
+                                            setAspectRatio(patch.aspectRatio);
+                                            setOutputResolution(patch.aspectRatio === "9:16" ? "2160x3840" : patch.aspectRatio === "1:1" ? "1080x1080" : outputResolution === "2160x3840" || outputResolution === "1080x1080" ? "3840x2160" : outputResolution);
+                                        }
+                                        if (patch.resolution) setOutputResolution(patch.resolution);
+                                        setSaveState("unsaved");
+                                    }}
                                     onUpdateClip={(patch) => {
                                         if (!selectedClip) return;
                                         playerRef.current?.updateClip(selectedClip.id, patch);
@@ -2071,6 +2203,13 @@ export default function EditorPage() {
                                     onDetachAudio={() => {
                                         if (!selectedClip) return;
                                         playerRef.current?.detachAudio(selectedClip.id);
+                                    }}
+                                />
+                            ) : rightTab === "versions" ? (
+                                <ShotVersions
+                                    item={detailItem}
+                                    onPick={(version) => {
+                                        if (detailItem) void importShotVersion(detailItem, version, "pool");
                                     }}
                                 />
                             ) : rightTab === "notes" ? (
@@ -2194,6 +2333,7 @@ export default function EditorPage() {
             <ExportVideoDialog
                 open={exportOpen}
                 fps={editorFps}
+                initialResolution={outputResolution}
                 onClose={() => setExportOpen(false)}
                 clips={playerRef.current?.getClips() ?? []}
                 items={items}
@@ -2203,6 +2343,8 @@ export default function EditorPage() {
                 title={timelines.find((timeline) => timeline.id === activeTimelineId)?.name || project?.title || t("editor.project.untitled")}
                 inPoint={playerRef.current?.getInOut().in ?? null}
                 outPoint={playerRef.current?.getInOut().out ?? null}
+                captions={captions}
+                captionStyle={captionStyle}
             />
             <ProjectFileDialog
                 open={fileDialogOpen}

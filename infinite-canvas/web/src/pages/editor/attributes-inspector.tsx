@@ -1,10 +1,10 @@
 import { useTranslation } from "react-i18next";
-import { InputNumber, Select } from "antd";
+import { InputNumber, Select, Slider } from "antd";
 import { Clapperboard, Film, Image, Music2, RotateCcw } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { EDITOR_FPS, formatBytes, formatTimecode } from "./utils";
-import { isAudioTrackId, type EditorTimeline, type ReviewItem, type TimelineClip, type TimelineTrack } from "./types";
+import { isAudioTrackId, type ClipTransform, type EditorTimeline, type ReviewItem, type TimelineClip, type TimelineTrack } from "./types";
 
 type AttributesInspectorProps = {
     item: ReviewItem | null;
@@ -13,15 +13,18 @@ type AttributesInspectorProps = {
         title: string;
         fps: number;
         tracks: TimelineTrack[];
+        aspectRatio: "16:9" | "9:16" | "1:1";
+        resolution: "3840x2160" | "2160x3840" | "1920x1080" | "1280x720" | "1080x1080";
     };
     timeline?: EditorTimeline | null;
     approval: "pending" | "approved";
-    onUpdateClip?: (patch: Partial<Pick<TimelineClip, "start" | "duration" | "inPoint" | "speed" | "gainDb" | "fadeIn" | "fadeOut" | "colorGrade">>) => void;
+    onUpdateClip?: (patch: Partial<Pick<TimelineClip, "start" | "duration" | "inPoint" | "speed" | "gainDb" | "fadeIn" | "fadeOut" | "videoFadeIn" | "videoFadeOut" | "videoFadeMode" | "colorGrade" | "transform">>) => void;
     onDetachAudio?: () => void;
     onFpsChange?: (fps: number) => void;
+    onSequenceChange?: (patch: { aspectRatio?: AttributesInspectorProps["project"]["aspectRatio"]; resolution?: AttributesInspectorProps["project"]["resolution"] }) => void;
 };
 
-export function AttributesInspector({ item, clip, project, timeline, approval, onUpdateClip, onDetachAudio, onFpsChange }: AttributesInspectorProps) {
+export function AttributesInspector({ item, clip, project, timeline, approval, onUpdateClip, onDetachAudio, onFpsChange, onSequenceChange }: AttributesInspectorProps) {
     const { t } = useTranslation();
     const Icon = clip && isAudioTrackId(clip.track) ? Music2 : item?.importKind === "image" ? Image : item ? Film : Clapperboard;
 
@@ -46,6 +49,14 @@ export function AttributesInspector({ item, clip, project, timeline, approval, o
                     <InspectorRow label={t("editor.inspector.trackCount")} value={String(project.tracks.length)} />
                     <InspectorRow label={t("editor.inspector.clipCount")} value={String(timeline?.clips.length ?? 0)} />
                     <InspectorRow label={t("editor.attributes.duration")} value={formatTimecode(Math.max(0, ...(timeline?.clips ?? []).map((entry) => entry.start + entry.duration)) / project.fps || 0)} />
+                    <div className="editor-inspector-row items-center">
+                        <span>{t("editor.inspector.canvasFormat")}</span>
+                        <Select size="small" className="w-32" value={project.aspectRatio} options={[{ value: "16:9", label: t("editor.inspector.aspectLandscape") }, { value: "9:16", label: t("editor.inspector.aspectPortrait") }, { value: "1:1", label: t("editor.inspector.aspectSquare") }]} onChange={(aspectRatio) => onSequenceChange?.({ aspectRatio })} />
+                    </div>
+                    <div className="editor-inspector-row items-center">
+                        <span>{t("editor.exportVideo.resolution")}</span>
+                        <Select size="small" className="w-32" value={project.resolution} options={[{ value: "3840x2160", label: "4K UHD" }, { value: "2160x3840", label: "4K 竖屏" }, { value: "1920x1080", label: "1080p" }, { value: "1080x1080", label: "1080 方形" }, { value: "1280x720", label: "720p" }]} onChange={(resolution) => onSequenceChange?.({ resolution })} />
+                    </div>
                 </InspectorSection>
                 <div className="editor-inspector-tip">{t("editor.inspector.sequenceTip")}</div>
             </div>
@@ -53,6 +64,7 @@ export function AttributesInspector({ item, clip, project, timeline, approval, o
     }
 
     if (!item) return <div className="editor-inspector-tip">{t("editor.inspector.missingClip")}</div>;
+    const transform: ClipTransform = clip.transform || { scale: 1, x: 0, y: 0, opacity: 1 };
 
     return (
         <div className="editor-inspector-content">
@@ -75,35 +87,51 @@ export function AttributesInspector({ item, clip, project, timeline, approval, o
                 <InspectorNumber label={t("editor.attributes.inPoint")} value={clip.inPoint / project.fps} min={0} max={86400} step={1 / project.fps} suffix="s" precision={3} onChange={(value) => onUpdateClip?.({ inPoint: Math.max(0, Math.round(value * project.fps)) })} />
             </InspectorSection>
 
+            {!isAudioTrackId(clip.track) ? (
+                <InspectorSection title={t("editor.inspector.transform")} reset={t("editor.inspector.resetTransform")} onReset={() => onUpdateClip?.({ transform: { scale: 1, x: 0, y: 0, opacity: 1 } })}>
+                    <InspectorNumber label={t("editor.inspector.scale")} value={transform.scale * 100} min={10} max={400} step={1} suffix="%" onChange={(value) => onUpdateClip?.({ transform: { ...transform, scale: value / 100 } })} />
+                    <InspectorNumber label={t("editor.inspector.horizontalOffset")} value={transform.x * 100} min={-200} max={200} step={1} suffix="%" onChange={(value) => onUpdateClip?.({ transform: { ...transform, x: value / 100 } })} />
+                    <InspectorNumber label={t("editor.inspector.verticalOffset")} value={transform.y * 100} min={-200} max={200} step={1} suffix="%" onChange={(value) => onUpdateClip?.({ transform: { ...transform, y: value / 100 } })} />
+                    <InspectorNumber label={t("editor.inspector.opacity")} value={transform.opacity * 100} min={0} max={100} step={1} suffix="%" onChange={(value) => onUpdateClip?.({ transform: { ...transform, opacity: value / 100 } })} />
+                </InspectorSection>
+            ) : null}
+
             <InspectorSection title={t("editor.inspector.media")}>
                 <InspectorRow label={t("editor.attributes.file")} value={item.name} />
                 <InspectorRow label={t("editor.attributes.version")} value={item.version ? `v${item.version}` : "—"} />
                 <InspectorRow label={t("editor.attributes.type")} value={item.kind === "placeholder" ? "—" : item.importKind === "video" ? t("editor.video") : item.importKind === "audio" ? t("editor.audio") : t("editor.image")} />
                 <InspectorRow label={t("editor.attributes.size")} value={item.size ? formatBytes(item.size) : "—"} />
+                {item.importKind === "video" ? <InspectorRow label={t("editor.inspector.frameRate")} value={item.sourceFps ? `${item.sourceFps.toFixed(item.sourceFps % 1 ? 3 : 0)} fps` : "—"} /> : null}
                 <InspectorRow label={t("editor.attributes.source")} value={item.sourcePath && !item.taskId ? t("editor.attributes.sourceXml") : item.storageKey ? t("editor.attributes.sourceUpload") : t("editor.attributes.sourceCgtw")} />
             </InspectorSection>
 
-            <InspectorSection title={t("editor.inspector.effects")} reset={t("editor.inspector.resetEffects")} onReset={() => onUpdateClip?.({ speed: 1, gainDb: 0, fadeIn: 0, fadeOut: 0 })}>
+            <InspectorSection title={t("editor.inspector.effects")} reset={t("editor.inspector.resetEffects")} onReset={() => onUpdateClip?.({ speed: 1, gainDb: 0, fadeIn: 0, fadeOut: 0, videoFadeIn: 0, videoFadeOut: 0 })}>
                 <InspectorNumber label={t("editor.inspector.speed")} value={clip.speed ?? 1} min={0.25} max={4} step={0.05} suffix="×" onChange={(value) => onUpdateClip?.({ speed: value })} />
                 <InspectorNumber label={t("editor.attributes.volume")} value={clip.gainDb ?? 0} min={-24} max={12} step={1} suffix="dB" onChange={(value) => onUpdateClip?.({ gainDb: value })} />
-                <InspectorNumber
-                    label={t("editor.inspector.fadeIn")}
-                    value={(clip.fadeIn ?? 0) / project.fps}
-                    min={0}
-                    max={clip.duration / project.fps}
-                    step={0.1}
-                    suffix="s"
-                    onChange={(value) => onUpdateClip?.({ fadeIn: Math.round(value * project.fps) })}
-                />
-                <InspectorNumber
-                    label={t("editor.inspector.fadeOut")}
-                    value={(clip.fadeOut ?? 0) / project.fps}
-                    min={0}
-                    max={clip.duration / project.fps}
-                    step={0.1}
-                    suffix="s"
-                    onChange={(value) => onUpdateClip?.({ fadeOut: Math.round(value * project.fps) })}
-                />
+                {!isAudioTrackId(clip.track) ? (
+                    <>
+                        <InspectorNumber label={t("editor.inspector.videoFadeIn")} value={(clip.videoFadeIn ?? 0) / project.fps} min={0} max={clip.duration / project.fps} step={0.1} suffix="s" onChange={(value) => onUpdateClip?.({ videoFadeIn: Math.round(value * project.fps) })} />
+                        <InspectorNumber label={t("editor.inspector.videoFadeOut")} value={(clip.videoFadeOut ?? 0) / project.fps} min={0} max={clip.duration / project.fps} step={0.1} suffix="s" onChange={(value) => onUpdateClip?.({ videoFadeOut: Math.round(value * project.fps) })} />
+                        <div className="editor-inspector-row items-center">
+                            <span>{t("editor.inspector.transition")}</span>
+                            <Select
+                                size="small"
+                                className="w-40"
+                                value={clip.videoFadeMode || "dip-to-black"}
+                                options={[
+                                    { value: "dip-to-black", label: t("editor.inspector.dipToBlack") },
+                                    { value: "cross-dissolve", label: t("editor.inspector.crossDissolve") },
+                                ]}
+                                onChange={(videoFadeMode) => onUpdateClip?.({ videoFadeMode })}
+                            />
+                        </div>
+                    </>
+                ) : (
+                    <>
+                        <InspectorNumber label={t("editor.inspector.audioFadeIn")} value={(clip.fadeIn ?? 0) / project.fps} min={0} max={clip.duration / project.fps} step={0.1} suffix="s" onChange={(value) => onUpdateClip?.({ fadeIn: Math.round(value * project.fps) })} />
+                        <InspectorNumber label={t("editor.inspector.audioFadeOut")} value={(clip.fadeOut ?? 0) / project.fps} min={0} max={clip.duration / project.fps} step={0.1} suffix="s" onChange={(value) => onUpdateClip?.({ fadeOut: Math.round(value * project.fps) })} />
+                    </>
+                )}
             </InspectorSection>
             {clip.linkId ? (
                 <button type="button" className="editor-inspector-detach" onClick={onDetachAudio}>
@@ -131,22 +159,35 @@ function InspectorSection({ title, reset, onReset, children }: { title: string; 
 }
 
 function InspectorNumber({ label, value, min, max, step, suffix, precision = 2, onChange }: { label: string; value: number; min: number; max: number; step: number; suffix: string; precision?: number; onChange: (value: number) => void }) {
+    const safeValue = Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : min;
+    const commit = (next: number) => onChange(Math.max(min, Math.min(max, Number(next))));
     return (
-        <div className="editor-inspector-row items-center">
-            <span>{label}</span>
-            <InputNumber
-                className="editor-inspector-number"
-                size="small"
-                value={Number.isFinite(value) ? Number(value.toFixed(precision)) : min}
+        <div className="editor-inspector-number-field">
+            <div className="editor-inspector-row items-center">
+                <span>{label}</span>
+                <InputNumber
+                    className="editor-inspector-number"
+                    size="small"
+                    value={Number(safeValue.toFixed(precision))}
+                    min={min}
+                    max={max}
+                    step={step}
+                    precision={precision}
+                    addonAfter={suffix}
+                    onChange={(next) => {
+                        if (next === null || !Number.isFinite(Number(next))) return;
+                        commit(Number(next));
+                    }}
+                />
+            </div>
+            <Slider
+                className="editor-inspector-slider"
                 min={min}
                 max={max}
                 step={step}
-                precision={precision}
-                addonAfter={suffix}
-                onChange={(next) => {
-                    if (next === null || !Number.isFinite(Number(next))) return;
-                    onChange(Math.max(min, Math.min(max, Number(next))));
-                }}
+                value={safeValue}
+                tooltip={{ formatter: (next) => `${Number(next).toFixed(precision)}${suffix}` }}
+                onChange={commit}
             />
         </div>
     );

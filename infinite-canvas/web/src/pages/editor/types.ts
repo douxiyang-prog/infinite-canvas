@@ -28,6 +28,7 @@ export type ReviewItem = {
     hasAudio?: boolean;
     audioChannels?: number;
     audioSampleRate?: number;
+    sourceFps?: number;
     size?: number;
     mtime?: string;
 };
@@ -38,6 +39,29 @@ export type ReviewNote = {
     time: number;
     text: string;
     createdAt: string;
+};
+
+export type CaptionBlock = {
+    id: string;
+    start: number;
+    end: number;
+    text: string;
+    clipId?: string;
+};
+
+export type CaptionStyle = {
+    fontFamily: string;
+    fontSize: number;
+    bold: boolean;
+    color: string;
+    highlightColor: string;
+    outline: boolean;
+    outlineColor: string;
+    shadow: boolean;
+    align: "left" | "center" | "right";
+    x: number;
+    y: number;
+    revealWords: boolean;
 };
 
 export type VideoTrackId = "V1" | "V2" | "V3";
@@ -80,8 +104,19 @@ export type TimelineClip = {
     gainDb?: number;
     fadeIn?: number;
     fadeOut?: number;
+    videoFadeIn?: number;
+    videoFadeOut?: number;
+    videoFadeMode?: "dip-to-black" | "cross-dissolve";
+    transform?: ClipTransform;
     colorGrade?: ClipColorGrade;
     linkId?: string;
+};
+
+export type ClipTransform = {
+    scale: number;
+    x: number;
+    y: number;
+    opacity: number;
 };
 
 export type TimelineSpec = {
@@ -131,9 +166,13 @@ export type TimelineProject = {
     projectCode: string;
     eps: string;
     fps: number;
+    aspectRatio?: "16:9" | "9:16" | "1:1";
+    resolution?: "3840x2160" | "2160x3840" | "1920x1080" | "1280x720" | "1080x1080";
     mediaGroups: MediaGroup[];
     tracks: TimelineTrack[];
     clips: TimelineClip[];
+    captions?: CaptionBlock[];
+    captionStyle?: CaptionStyle;
     timelines?: EditorTimeline[];
     activeTimelineId?: string;
     notes: ReviewNote[];

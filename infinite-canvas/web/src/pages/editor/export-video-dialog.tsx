@@ -7,7 +7,7 @@ import { createPublicFileUrl } from "@/services/api/files";
 import { exportTimelineVideo, mediaCacheUrl, type TimelineExportClip } from "@/services/api/media-cache";
 
 import { saveBlobFile } from "./project-file";
-import { isAudioTrackId, type ReviewItem, type TimelineClip } from "./types";
+import { isAudioTrackId, type CaptionBlock, type CaptionStyle, type ReviewItem, type TimelineClip } from "./types";
 
 const TRACK_ORDER: Record<string, number> = { V1: 0, V2: 1, V3: 2 };
 
@@ -23,6 +23,9 @@ export function ExportVideoDialog({
     fps,
     inPoint,
     outPoint,
+    captions,
+    captionStyle,
+    initialResolution,
 }: {
     open: boolean;
     onClose: () => void;
@@ -35,6 +38,9 @@ export function ExportVideoDialog({
     fps: number;
     inPoint?: number | null;
     outPoint?: number | null;
+    captions?: CaptionBlock[];
+    captionStyle?: CaptionStyle;
+    initialResolution?: "3840x2160" | "2160x3840" | "1920x1080" | "1280x720" | "1080x1080";
 }) {
     const { message } = App.useApp();
     const { t } = useTranslation();
@@ -55,12 +61,12 @@ export function ExportVideoDialog({
         const hasRange = (inPoint !== null && inPoint !== undefined) || (outPoint !== null && outPoint !== undefined);
         setScope(hasRange ? "range" : "all");
         setFormat("mp4");
-        setResolution("1920x1080");
+        setResolution(initialResolution || "1920x1080");
         setStart(inPoint !== null && inPoint !== undefined ? inPoint / fps : 0);
         setEnd(outPoint !== null && outPoint !== undefined ? outPoint / fps : Math.max(0.04, totalSeconds));
         setError("");
         setProgress("");
-    }, [open, totalSeconds, inPoint, outPoint]);
+    }, [open, totalSeconds, inPoint, outPoint, initialResolution]);
 
     const exportVideo = async () => {
         if (busy) return;
@@ -121,7 +127,11 @@ export function ExportVideoDialog({
                     gainDb: clip.gainDb ?? 0,
                     fadeIn: Math.max(0, (clip.fadeIn ?? 0) / fps - (overlapStart - clipStart)),
                     fadeOut: Math.max(0, (clip.fadeOut ?? 0) / fps - (clipEnd - overlapEnd)),
+                    videoFadeIn: Math.max(0, (clip.videoFadeIn ?? 0) / fps - (overlapStart - clipStart)),
+                    videoFadeOut: Math.max(0, (clip.videoFadeOut ?? 0) / fps - (clipEnd - overlapEnd)),
+                    videoFadeMode: clip.videoFadeMode || "dip-to-black",
                     colorGrade: clip.colorGrade,
+                    transform: clip.transform,
                 });
             }
             if (!exportClips.length) throw new Error(t("editor.exportVideo.noMedia"));
@@ -135,6 +145,7 @@ export function ExportVideoDialog({
                 duration: rangeEnd - rangeStart,
                 format,
                 name: title,
+                captions: captions?.length && captionStyle ? { blocks: captions, style: captionStyle } : undefined,
             });
             setProgress(t("editor.exportVideo.saving"));
             const response = await fetch(mediaCacheUrl(output.key));
@@ -201,7 +212,10 @@ export function ExportVideoDialog({
                             className="w-full"
                             value={resolution}
                             options={[
+                                { value: "3840x2160", label: "3840 × 2160 · 4K" },
+                                { value: "2160x3840", label: "2160 × 3840 · 4K Portrait" },
                                 { value: "1920x1080", label: "1920 × 1080" },
+                                { value: "1080x1080", label: "1080 × 1080" },
                                 { value: "1280x720", label: "1280 × 720" },
                             ]}
                             onChange={setResolution}

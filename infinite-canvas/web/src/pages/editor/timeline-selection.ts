@@ -1,5 +1,5 @@
 import { clearOrphanedLinks } from "./linked-clips";
-import { isAudioTrackId, type TimelineClip } from "./types";
+import { isAudioTrackId, type CaptionBlock, type TimelineClip } from "./types";
 
 export type MarqueeRange = {
     startFrame: number;
@@ -17,6 +17,27 @@ export function clipsInRange(clips: TimelineClip[], range: MarqueeRange, trackRo
         const row = trackRows.indexOf(clip.track);
         return row >= range.minRow && row <= range.maxRow && clip.start < range.endFrame && clip.start + clip.duration > range.startFrame;
     });
+}
+
+export function captionsInRange(captions: CaptionBlock[], startFrame: number, endFrame: number) {
+    return captions.filter((caption) => caption.end >= startFrame && caption.start <= endFrame);
+}
+
+export function timelineEndFrames(clips: TimelineClip[], captions: CaptionBlock[], fps: number) {
+    return Math.max(fps * 10, ...clips.map((clip) => clip.start + clip.duration), ...captions.map((caption) => caption.end));
+}
+
+export function mixedMarqueeRows(startY: number, endY: number, hasCaptions: boolean, trackCount: number, rowHeight = 52) {
+    const minY = Math.min(startY, endY);
+    const maxY = Math.max(startY, endY);
+    const captionHeight = hasCaptions ? rowHeight : 0;
+    const clipMinY = minY - captionHeight;
+    const clipMaxY = maxY - captionHeight;
+    return {
+        hitsCaptions: captionHeight > 0 && minY <= captionHeight && maxY >= 0,
+        minRow: Math.max(0, Math.floor(clipMinY / rowHeight)),
+        maxRow: Math.min(trackCount - 1, Math.floor(clipMaxY / rowHeight)),
+    };
 }
 
 export function moveClipGroup(clips: TimelineClip[], origins: Map<string, TimelineClip>, delta: number, trackRows: string[] = [], rowDelta = 0) {

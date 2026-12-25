@@ -1,5 +1,8 @@
-FROM ghcr.io/douxiyang-prog/infinite-canvas-api:latest
+FROM ghcr.io/douxiyang-prog/infinite-canvas-api:latest AS dependencies
+FROM oven/bun:1.3.13
 
+WORKDIR /app
+COPY --from=dependencies /app/node_modules ./node_modules
 COPY src ./src
 COPY sql ./sql
 

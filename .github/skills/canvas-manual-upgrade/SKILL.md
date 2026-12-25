@@ -19,7 +19,8 @@ description: 'Use after completing infinite-canvas program changes, or when aske
 - 更新脚本及说明：`infinite-canvas/deploy/update-canvas-from-tar.sh`、`infinite-canvas/deploy/UPDATE_FROM_TAR.md`。
 - `.68` 使用标准 `Dockerfile` 和 `server/Dockerfile`，在服务器构建源码。
 - `.69` 使用预构建的 `web/dist`；包内以 `Dockerfile.69` 替换根 `Dockerfile`，以 `server/Dockerfile.69` 替换 `server/Dockerfile`。只替换压缩包内的内容，不改工作区原文件。
-- `.69` 的离线方式依赖服务器已有的前端/API `latest` 基础镜像和依赖，不是包含 Docker 镜像的独立安装包。依赖清单或基础镜像变化时，先确认旧镜像能否复用，不能把缺少依赖的包标为可离线升级。
+- `.69` 前端必须从干净的 `nginx` 基础镜像重建；API 必须从干净的 `oven/bun` 基础镜像重建，并且只从旧 API `latest` 复制 `/app/node_modules`。最终阶段不得继承 Canvas `latest` 的旧镜像层。
+- `.69` 的离线方式依赖服务器已有 Nginx、Bun 基础镜像和 API `latest` 中可复用的依赖，不是包含 Docker 镜像的独立安装包。依赖清单或基础镜像变化时，改用源码包完整安装，不能把缺少依赖的包标为可离线升级。
 
 ## 操作步骤
 
@@ -37,7 +38,7 @@ description: 'Use after completing infinite-canvas program changes, or when aske
    - `infinite-canvas/web/bun.lock`
    - `infinite-canvas/web/dist/index.html` 及其引用的资源
    - 当前后端源码、SQL 和更新脚本。
-7. 核对本次修改确实进入源码和前端产物，核对 `.69` 包内两份 Dockerfile 的替换结果，计算两个包的 SHA256。检查文件内容而非仅依据文件名或时间。
+7. 核对本次修改确实进入源码和前端产物，核对 `.69` 包内两份 Dockerfile 的替换结果，计算两个包的 SHA256。检查 `.69` 前端最终阶段不是 Canvas `latest`；API 只能将旧 `latest` 用作依赖复制阶段，最终阶段必须是干净 Bun 镜像。检查文件内容而非仅依据文件名或时间。
 8. 每次完成影响程序运行的修改后，报告生成路径、验证结果及“尚未上传或部署”，并**必须给出下面四条可直接复制的手动命令**。不得只给包名或让用户自行拼命令；命令中必须替换为本次真实生成的文件名与本地绝对路径，不留下占位符。
 9. 如果本次修改了 `infinite-canvas/canvas-agent` 或 `canvas-agent-manager`，额外生成新版 Canvas Agent Manager 安装包，复制到工作区根目录，并给出真实的本机 PowerShell 安装命令。必须明确说明这次是否需要重装 Agent；涉及新增 Agent HTTP/MCP 接口、schema 或运行时协议时，要求先安装后再验证对应功能。
 
@@ -107,3 +108,73 @@ ssh -t -i "C:\Users\lynn\.ssh\canvas-deploy" lynn@192.168.1.69 "cd /opt/infinite
 ```
 
 不要给命令块添加本地 PowerShell 的 `&&`，也不要省略 `ssh -t`。`&&` 只保留在远端双引号内的 Linux 命令中，用于先进入 `/opt/infinite-canvas-deploy` 再执行更新脚本。每条命令完成后应检查退出码；`.68` 和 `.69` 都必须分别看到更新脚本输出“健康检查通过”和“更新完成”。
+
+## Docker 镜像层数与缓存故障
+
+### 已验证故障特征
+
+旧 `.69` Dockerfile 从上一次 `infinite-canvas:latest` 继续构建时，每次升级约增加 6 层。长期累积后会超过 overlayfs 的挂载参数限制：
+
+- BuildKit：`mount source: overlay ... no such file or directory`
+- Legacy builder：`mount options is too long`
+- 旧历史可能同时出现 `invalid argument`
+- 前端/API `latest` 达到约 500–600 层时高度可疑。
+- `web/dist` 缺失不是该类报错的原因；先用镜像层数和存储驱动判断。
+
+只读确认：
+
+```bash
+docker info --format 'driver={{.Driver}} driverStatus={{json .DriverStatus}}'
+docker history --no-trunc ghcr.io/douxiyang-prog/infinite-canvas:latest | wc -l
+docker history --no-trunc ghcr.io/douxiyang-prog/infinite-canvas-api:latest | wc -l
+docker image ls | grep 'backup-'
+```
+
+### 已验证恢复方式
+
+1. 不修改或删除 `/var/lib/docker`。
+2. 若仅为旧 `.69` 离线镜像层数累积，停止使用该离线包，改用同一版本 `.68 source` 包在 `.69` 通过完整源码构建。
+3. BuildKit 当前可用时优先直接执行更新脚本；新镜像应从 `nginx:1.27-alpine` 和 `oven/bun:1.3.13` 重建。
+4. 修复成功后先确认健康检查与运行容器；预期前端约 25 层、API 约 24 层。
+5. 修复 `.69` Dockerfile 后才恢复使用离线包：前端最终阶段从干净 Nginx 镜像构建，API 最终阶段从干净 Bun 镜像构建，仅从旧 API 镜像复制依赖。
+
+### 备份与缓存清理
+
+先保留当前运行的 `latest` 和每个仓库最新一组 `backup-*`，删除其他旧备份：
+
+```bash
+for repo in \
+  ghcr.io/douxiyang-prog/infinite-canvas \
+  ghcr.io/douxiyang-prog/infinite-canvas-api
+do
+  mapfile -t tags < <(
+    docker image ls "$repo" \
+      --format '{{.Repository}}:{{.Tag}}' |
+      grep ':backup-' |
+      sort -r
+  )
+
+  echo "KEEP ${tags[0]}"
+  for tag in "${tags[@]:1}"; do
+    docker rmi "$tag"
+  done
+done
+```
+
+若镜像因容器占用而无法删除，不要直接 `docker rmi -f`。先检查：
+
+```bash
+docker ps -a --format '{{.ID}} {{.Names}} {{.Status}} {{.Image}}'
+```
+
+只删除已确认非运行状态的临时容器，使用准确容器 ID，然后重试标签删除。只有服务运行稳定且不再需要回滚时，才删除最后一组 `backup-*`。
+
+旧离线构建缓存可安全清理：
+
+```bash
+docker builder prune --all --force
+docker image prune -f
+docker system df
+```
+
+这些命令不删除当前运行容器、`latest`、数据库卷或有标签的基础镜像。不要使用 `docker system prune -a`，也不要删除 Docker 数据目录。

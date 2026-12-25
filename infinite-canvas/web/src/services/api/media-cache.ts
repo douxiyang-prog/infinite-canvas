@@ -1,6 +1,6 @@
 import { useAgentStore } from "@/stores/use-agent-store";
 import type { WaveformData } from "@/pages/editor/waveform-render";
-import type { ClipColorGrade } from "@/pages/editor/types";
+import type { CaptionBlock, CaptionStyle, ClipColorGrade, ClipTransform } from "@/pages/editor/types";
 
 const params = (values: Record<string, string | number>) => new URLSearchParams(Object.entries(values).map(([key, value]) => [key, String(value)])).toString();
 
@@ -44,9 +44,9 @@ export async function probeMediaAudio(input: { source?: string; url?: string }) 
     } catch {
         throw new Error("无法连接本机 Canvas Agent，请确认 Canvas Agent Manager 正在运行");
     }
-    const data = (await response.json().catch(() => null)) as { ok?: boolean; hasAudio?: boolean; channels?: number; sampleRate?: number; error?: string } | null;
+    const data = (await response.json().catch(() => null)) as { ok?: boolean; hasAudio?: boolean; channels?: number; sampleRate?: number; sourceFps?: number; error?: string } | null;
     if (!response.ok || !data?.ok) throw new Error(data?.error || "媒体探测失败");
-    return { hasAudio: Boolean(data.hasAudio), channels: Number(data.channels) || 0, sampleRate: Number(data.sampleRate) || 0 };
+    return { hasAudio: Boolean(data.hasAudio), channels: Number(data.channels) || 0, sampleRate: Number(data.sampleRate) || 0, sourceFps: Number(data.sourceFps) || 0 };
 }
 
 export async function fetchMediaWaveform(input: { source?: string; url?: string; key?: string }) {
@@ -77,10 +77,15 @@ export type TimelineExportClip = {
     gainDb?: number;
     fadeIn?: number;
     fadeOut?: number;
+    videoFadeIn?: number;
+    videoFadeOut?: number;
+    videoFadeMode?: "dip-to-black" | "cross-dissolve";
     colorGrade?: ClipColorGrade;
+    transform?: ClipTransform;
 };
+export type TimelineExportCaptions = { blocks: CaptionBlock[]; style: CaptionStyle };
 
-export async function exportTimelineVideo(input: { clips: TimelineExportClip[]; width: number; height: number; fps: number; duration: number; format: "mp4" | "mov"; name: string }) {
+export async function exportTimelineVideo(input: { clips: TimelineExportClip[]; captions?: TimelineExportCaptions; width: number; height: number; fps: number; duration: number; format: "mp4" | "mov"; name: string }) {
     const { base, token } = agentConnection();
     let response: Response;
     try {
@@ -92,6 +97,7 @@ export async function exportTimelineVideo(input: { clips: TimelineExportClip[]; 
     } catch {
         throw new Error("无法连接本机 Canvas Agent，请确认 Canvas Agent Manager 正在运行");
     }
+
     const data = (await response.json().catch(() => null)) as { ok?: boolean; key?: string; bytes?: number; name?: string; error?: string } | null;
     if (response.status === 404) throw new Error("当前 Canvas Agent 不支持视频导出，请升级 Canvas Agent Manager");
     if (!response.ok || !data?.ok || !data.key) throw new Error(data?.error || "视频导出失败");

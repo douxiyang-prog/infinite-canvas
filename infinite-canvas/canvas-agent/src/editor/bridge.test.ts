@@ -14,4 +14,3 @@ test("editor bridge delivers frame capture commands and returns browser results"
     assert.deepEqual(await pending, frame);
     editorBridge.unregister(sessionId);
 });
-
