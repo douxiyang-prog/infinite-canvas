@@ -4,6 +4,7 @@ import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { createHash } from "node:crypto";
 import { Router, type Request, type Response } from "express";
 
@@ -63,84 +64,69 @@ function convertToMov(input: string, output: string) {
     });
 }
 
-function probeMediaHasAudio(source?: string, url?: string) {
-    return new Promise<{ hasAudio: boolean; channels: number; sampleRate: number; sourceFps: number }>((resolve, reject) => {
-        const input = source || url;
-        if (!input) {
-            reject(new Error("缺少媒体地址"));
-            return;
-        }
-        const ffmpeg = findFfmpeg();
-        const ffprobe = path.basename(ffmpeg).toLowerCase() === "ffmpeg.exe" ? path.join(path.dirname(ffmpeg), "ffprobe.exe") : "ffprobe";
-        const child = spawn(ffprobe, ["-v", "error", "-show_entries", "stream=codec_type,channels,sample_rate,avg_frame_rate,r_frame_rate", "-of", "json", input], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-        let stdout = "";
-        let stderr = "";
-        const timer = setTimeout(() => {
-            child.kill();
-            reject(new Error("媒体探测超时"));
-        }, 30_000);
-        child.stdout.on("data", (chunk) => {
-            stdout += String(chunk);
-        });
-        child.stderr.on("data", (chunk) => {
-            stderr += String(chunk);
-        });
-        child.once("error", () => {
-            clearTimeout(timer);
-            probeMediaHasAudioWithFfmpeg(ffmpeg, input).then(resolve, reject);
-        });
-        child.once("close", (code) => {
-            clearTimeout(timer);
-            if (code !== 0) {
-                reject(new Error(stderr.trim().split("\n").slice(-2).join(" ") || `ffprobe 退出码 ${code}`));
-                return;
-            }
-            try {
-                const parsed = JSON.parse(stdout) as { streams?: Array<{ codec_type?: string; channels?: number | string; sample_rate?: number | string; avg_frame_rate?: string; r_frame_rate?: string }> };
-                const audio = parsed.streams?.find((stream) => stream.codec_type === "audio");
-                const video = parsed.streams?.find((stream) => stream.codec_type === "video");
-                const rate = video?.avg_frame_rate || video?.r_frame_rate || "0/1";
-                const [numerator, denominator] = rate.split("/").map(Number);
-                resolve({ hasAudio: Boolean(audio), channels: Number(audio?.channels) || 0, sampleRate: Number(audio?.sample_rate) || 0, sourceFps: denominator ? numerator / denominator : 0 });
-            } catch {
-                reject(new Error("无法解析 ffprobe 音频信息"));
-            }
-        });
-    });
+function frameRate(rate?: string) {
+    const [num, den = 1] = (rate ?? "").split("/").map(Number);
+    const fps = num / den;
+    return Number.isFinite(fps) && fps > 0 ? fps : 0;
+}
+
+export function parseProbeStreams(stdout: string) {
+    const parsed = JSON.parse(stdout) as { streams?: Array<{ codec_type: string; channels?: number; sample_rate?: string; avg_frame_rate?: string; r_frame_rate?: string }> };
+    const audio = parsed.streams?.find((stream) => stream.codec_type === "audio");
+    const video = parsed.streams?.find((stream) => stream.codec_type === "video");
+    const sourceFps = frameRate(video?.avg_frame_rate) || frameRate(video?.r_frame_rate);
+    if (!sourceFps && (video || !audio)) return null;
+    return { hasAudio: Boolean(audio), channels: Number(audio?.channels) || 0, sampleRate: Number(audio?.sample_rate) || 0, sourceFps };
 }
 
 export function parseFfmpegAudioProbe(stderr: string) {
     const match = stderr.match(/Audio:\s*[^,\n]+,\s*(\d+)\s*Hz,\s*([^,\n]+)/i);
-    if (!match) return null;
-    const layout = match[2].toLowerCase();
-    const channels = layout.includes("stereo") ? 2 : layout.includes("mono") ? 1 : layout.match(/^(\d+)\s*channels/) ? Number(layout.match(/^(\d+)\s*channels/)?.[1]) : 0;
-    const fpsMatch = stderr.match(/Video:[^\n]*?(\d+(?:\.\d+)?)\s*fps/i);
-    return { hasAudio: true, channels, sampleRate: Number(match[1]) || 0, sourceFps: Number(fpsMatch?.[1]) || 0 };
+    // The stream summary rounds 24000/1001 to 23.98. Prefer the input filter's rational rate.
+    const sourceFps = frameRate(stderr.match(/config in time_base:[^\n]*?frame_rate:\s*(\d+\/\d+)/i)?.[1])
+        || frameRate(stderr.match(/Video:[^\n]*?(\d+(?:\.\d+)?)\s*fps/i)?.[1]);
+    if (!match && !sourceFps) return null;
+    const layout = match?.[2].toLowerCase() ?? "";
+    const channels = layout.includes("stereo") ? 2 : layout.includes("mono") ? 1 : Number(layout.match(/^(\d+)\s*channels/)?.[1]) || 0;
+    return { hasAudio: Boolean(match), channels, sampleRate: Number(match?.[1]) || 0, sourceFps };
 }
 
-function probeMediaHasAudioWithFfmpeg(ffmpeg: string, input: string) {
-    return new Promise<{ hasAudio: boolean; channels: number; sampleRate: number; sourceFps: number }>((resolve, reject) => {
-        const child = spawn(ffmpeg, ["-hide_banner", "-i", input, "-map", "0:a:0", "-frames:a", "1", "-f", "null", "-"], { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
-        let stderr = "";
-        const timer = setTimeout(() => {
-            child.kill();
-            reject(new Error("媒体探测超时"));
-        }, 30_000);
-        child.stderr.on("data", (chunk) => {
-            stderr += String(chunk);
-        });
-        child.once("error", (error) => {
-            clearTimeout(timer);
-            reject(new Error(`无法启动 ffmpeg：${error.message}`));
-        });
-        child.once("close", () => {
-            clearTimeout(timer);
-            const parsed = parseFfmpegAudioProbe(stderr);
-            if (parsed) resolve(parsed);
-            else if (/matches no streams|does not contain any stream|stream map.*does not match any/i.test(stderr)) resolve({ hasAudio: false, channels: 0, sampleRate: 0, sourceFps: Number(stderr.match(/Video:[^\n]*?(\d+(?:\.\d+)?)\s*fps/i)?.[1]) || 0 });
-            else reject(new Error(stderr.trim().split("\n").slice(-2).join(" ") || "媒体探测失败"));
-        });
-    });
+async function readProbeOutput(command: string, args: string[], pipe: "stdout" | "stderr", signal: AbortSignal) {
+    const child = spawn(command, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"], signal });
+    let output = "";
+    child[pipe].setEncoding("utf8").on("data", (chunk) => { output += chunk; });
+    child[pipe === "stdout" ? "stderr" : "stdout"].resume();
+    // once rejects on spawn error. A later close event cannot settle the fallback probe.
+    const [code] = await once(child, "close");
+    return pipe === "stdout" && code !== 0 ? "" : output;
+}
+
+async function probeMediaHasAudio(source?: string, url?: string) {
+    const input = source || url;
+    if (!input) throw new Error("缺少媒体地址");
+    const ffmpeg = findFfmpeg();
+    const sibling = path.join(path.dirname(ffmpeg), process.platform === "win32" ? "ffprobe.exe" : "ffprobe");
+    const candidates = path.isAbsolute(sibling) && fs.existsSync(sibling) ? [sibling, "ffprobe"] : ["ffprobe"];
+    const signal = AbortSignal.timeout(30_000);
+    const args = ["-v", "error", "-show_entries", "stream=codec_type,channels,sample_rate,avg_frame_rate,r_frame_rate", "-of", "json", input];
+    for (const bin of candidates) {
+        try {
+            const stdout = await readProbeOutput(bin, args, "stdout", signal);
+            const metadata = stdout && parseProbeStreams(stdout);
+            if (metadata) return metadata;
+        } catch {
+            if (signal.aborted) throw new Error("媒体探测超时");
+        }
+    }
+    // FFmpeg prints stream metadata on stderr even when there is no audio track.
+    let stderr: string;
+    try {
+        stderr = await readProbeOutput(ffmpeg, ["-hide_banner", "-i", input, "-map", "0:v:0", "-vf", "showinfo", "-frames:v", "1", "-f", "null", "-"], "stderr", signal);
+    } catch {
+        throw new Error(signal.aborted ? "媒体探测超时" : "无法启动媒体探测工具，请检查 FFmpeg 和 FFprobe 的安装路径");
+    }
+    const metadata = parseFfmpegAudioProbe(stderr);
+    if (!metadata) throw new Error("无法读取媒体信息，请检查源文件是否可访问、格式是否受支持");
+    return metadata;
 }
 
 type WaveformData = { version: 1; peaksPerSecond: number; peaks: number[]; left: number[]; right: number[]; rms: number[] };

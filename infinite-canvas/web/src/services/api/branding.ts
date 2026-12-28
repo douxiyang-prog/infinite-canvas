@@ -1,3 +1,4 @@
+import type { SpaceScene } from "@/constant/login-background";
 import { apiRequest } from "@/services/api/auth";
 
 export type BrandingInfo = {
@@ -10,7 +11,7 @@ export type BrandingInfo = {
     updatedAt: string | null;
 };
 
-export type LoginBackgroundMode = "original" | "nebula";
+export type LoginBackgroundMode = "original" | "nebula" | "silk" | SpaceScene | "space-random";
 export type BrandingLogoVariant = "light" | "dark";
 
 export const MAX_BRANDING_LOGO_BYTES = 2 * 1024 * 1024;

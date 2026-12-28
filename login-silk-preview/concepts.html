@@ -1,0 +1,210 @@
+﻿<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>酷鲸 AI · 登录动效预览</title><style>
+*{box-sizing:border-box}
+body{margin:0;font:14px "Segoe UI","Microsoft Yahei",sans-serif;color:var(--ink);background:var(--base);--base:#08090b;--ink:#f6f6f5;--soft:#a4a4a7;--line:#ffffff29;--field:#ffffff05;--accent:#ff9955}
+body[data-scene="2"]{--base:#0a0b0e;--accent:#e3e9ff}
+body[data-scene="3"]{--base:#f5f6fa;--ink:#171921;--soft:#666b79;--line:#15152730;--field:#ffffff8c;--accent:#3d4fe2}
+main{position:relative;min-height:100svh;display:grid;grid-template-columns:59% 41%;align-items:center;overflow:hidden}
+canvas{width:66%;height:100%;position:absolute;inset:0 auto 0 0;pointer-events:none}
+header{display:flex;gap:12px;align-items:center;position:absolute;z-index:1;top:5.6%;left:4.2%;font-size:21px;font-weight:600;letter-spacing:-.4px}
+header svg{width:39px;height:39px}
+article{grid-column:2;width:min(70%,370px);margin-left:5%;padding:110px 0;position:relative}
+h1{font-size:clamp(29px,2.65vw,44px);font-weight:600;margin:0 0 10px;letter-spacing:-.05em}
+p{font-size:14px;color:var(--soft);margin:0 0 37px;}
+label{display:block;font-weight:500;font-size:13px;color:var(--ink);margin:0 0 9px}
+.field{display:flex;height:49px;align-items:center;gap:11px;border:1px solid var(--line);border-radius:11px;padding:0 16px;background:var(--field);color:var(--soft);margin-bottom:22px;font-size:13px}
+.field svg{width:17px;height:17px;flex-shrink:0}
+.enter{border-radius:11px;background:var(--ink);color:var(--base);height:49px;display:flex;align-items:center;justify-content:center;gap:10px;font-weight:600;margin-top:31px;font-size:15px}
+.enter svg{width:18px}
+footer{position:absolute;bottom:5.5%;left:4.4%;right:4.4%;display:flex;align-items:center;justify-content:space-between;gap:10px;color:var(--soft);font-size:12px}
+.controls{display:flex;gap:12px;align-items:center}
+button{font:inherit;background:none;border:0;color:inherit;padding:8px 4px;cursor:pointer}
+button[aria-pressed=true],button:hover{color:var(--ink)}
+button[aria-pressed=true]:before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--accent);margin-right:7px;vertical-align:2px}
+#play{height:31px;width:31px;display:grid;place-items:center;border-radius:50%;border:1px solid var(--line);padding:0;color:var(--ink);margin-right:4px}
+#play svg{width:12px;height:12px}
+svg{fill:none;stroke:currentcolor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+@media(max-width:800px){main{display:flex;flex-direction:column;justify-content:center;min-height:max(100svh,810px)}canvas{width:100%;height:41%;inset:0 0 auto}header{top:22px;left:22px;font-size:17px;gap:8px}header svg{width:30px}article{width:min(85%,355px);margin:0 auto;padding:320px 0 80px}h1{font-size:27px}p{margin-bottom:24px}.field{height:44px;margin-bottom:15px}.enter{margin-top:20px;height:44px}footer{bottom:20px;left:6%;right:6%;font-size:11px}.controls{gap:5px}#play{margin:0}}
+</style></head><body data-scene="1"><main><header><svg viewBox="0 0 64 64" style="fill:currentColor;stroke:none"><path d="M32 8L58 54H46L32 29L18 54H6L32 8Z"/><path d="M32 40L40 54H24L32 40Z"/></svg>酷鲸 AI</header>
+<canvas aria-hidden="true"></canvas><article><h1>欢迎回来</h1><p>登录酷鲸 AI 创作工作台</p>
+<label>用户名</label><div class="field"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-9 16-9 16 0"/></svg>请输入用户名</div>
+<label>密码</label><div class="field"><svg viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v2"/></svg>请输入密码<svg viewBox="0 0 24 24" style="margin-left:auto"><path d="M2 12Q12-4 22 12Q12 28 2 12Z"/><circle cx="12" cy="12" r="3.5"/></svg></div>
+<div class="enter">登录<svg viewBox="0 0 24 24"><path d="M4 12h16M14 6l6 6-6 6"/></svg></div></article>
+<footer><div class="controls"><button id="play" title="播放或暂停"></button><button data-id="1">光圈</button><button data-id="2">微粒</button><button data-id="3">棱镜</button></div><span>许可与声明</span></footer></main>
+<script>
+const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d'),play=document.querySelector('#play')
+const {sin,cos,PI,pow,abs,sqrt}=Math, TAU=2*PI
+let scene=1, time=0, live=!matchMedia('(prefers-reduced-motion: reduce)').matches, req, last=0
+let seed=71
+function rand(){seed=seed*16807%2147483647;return seed/2147483647}
+const points=Array.from({length:1700},()=>[rand()-.5,rand()-.5,rand(),rand(),rand()])
+function colors(g,stops){stops.forEach(([k,c])=>g.addColorStop(k,c));return g}
+function wash(x,y,r,color,sy=1){
+ctx.save();ctx.translate(x,y);ctx.scale(1,sy);const g=colors(ctx.createRadialGradient(0,0,0,0,0,r),[[0,color],[1,'transparent']]);ctx.fillStyle=g;ctx.fillRect(-r,-r,2*r,2*r);ctx.restore()
+}
+function ring(r,color,w=.6){ctx.beginPath();ctx.arc(0,0,r,0,TAU);ctx.strokeStyle=color;ctx.lineWidth=w;ctx.stroke()}
+
+function aperture(t){
+const a=t*.09, r=79+21*sin(t*.47)
+ctx.globalCompositeOperation='lighter'
+wash(5,10,313,'#39180688')
+ctx.save();ctx.rotate(-.47+sin(t*.24)*.09)
+for(let i=0;i<70;i++){
+const k=i/70
+ctx.save();ctx.rotate(k*.82-.41)
+const g=colors(ctx.createLinearGradient(0,0,369,0),[[0,'#d7450409'],[.36,'#ff692307'],[1,'#14050100']])
+ctx.fillStyle=g;ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(369,12+22*sin(i*381+a));ctx.lineTo(369,-22);ctx.fill();ctx.restore()
+}
+ctx.restore();ctx.globalCompositeOperation='source-over'
+ctx.save();ctx.rotate(a)
+for(let i=0;i<34;i++){ring(218+1.34*i,'rgba(180,168,149,'+(.035+.046*cos(i*1.9))+')',.73)}
+for(let i=0;i<240;i++){
+const h=i%10===0?10:i%5===0?5:2.4
+ctx.rotate(TAU/240);ctx.fillStyle='rgba(248,228,203,'+(.07+.33*pow(.5+.5*cos(i*.026*3+t*.18),3))+')';ctx.fillRect(0,267,h>6?.95:.72,h)
+}
+ring(260,'#ebc69938');ring(288,'#ebc69912');ring(216,'#000',9)
+ctx.beginPath();ctx.arc(0,0,214,0,TAU);ctx.clip()
+ctx.fillStyle='#0a0909';ctx.fillRect(-250,-250,500,500)
+const n=10,d=TAU/n
+for (let i=0;i<n;i++){
+const angle=d*i+.19*sin(t*.47)
+ctx.save();ctx.rotate(angle)
+const hi=pow(.5+.5*cos(angle+a+.86),4), v=pow(.5+.5*cos(angle+a-2.4),3)
+const x=r*Math.tan(d/2),y=r
+const g=colors(ctx.createLinearGradient(-r*.85,r,60,219),[[0,'#101016'],[.21,'#302e30'],[.52,'#17171b'],[.88,'#050507'],[1,'#151418']])
+ctx.beginPath();ctx.moveTo(x,y);ctx.quadraticCurveTo(104,r-6,256,r+54);ctx.lineTo(256*cos(d)-(r+54)*sin(d),256*sin(d)+(r+54)*cos(d));ctx.quadraticCurveTo(104*cos(d)-(r-6)*sin(d),104*sin(d)+(r-6)*cos(d),-x,r);ctx.closePath()
+ctx.fillStyle=g;ctx.fill()
+ctx.strokeStyle='#080609';ctx.lineWidth=1.4;ctx.stroke()
+ctx.clip()
+wash(-x,y,210,'rgba(0,0,0,.72)')
+ctx.globalCompositeOperation='lighter'
+wash(x,y,179,'rgba(241,82,13,'+(.14+.58*v)+')')
+wash(145,174,123,'rgba(151,177,224,'+(.22*hi)+')')
+const edge=colors(ctx.createLinearGradient(x,y,207,y),[[0,'#fff2c6'],[.23,'#f5772a'],[.67,'#a2370788'],[1,'transparent']])
+ctx.strokeStyle=edge;ctx.lineWidth=3.0;ctx.beginPath();ctx.moveTo(x,y);ctx.quadraticCurveTo(51,r-6,256,r+54);ctx.stroke()
+ctx.restore()
+}
+ctx.globalCompositeOperation='lighter'
+wash(-68,-92,200,'#ef64032b')
+wash(100,96,200,'#b878472a')
+ctx.restore()
+ctx.globalCompositeOperation='lighter'
+ring(214,'#a5724444',1.5)
+ring(221,'#a5724436',.75)
+const theta=-.68+.43*sin(t*.32),lx=r*cos(theta),ly=r*sin(theta)
+wash(lx,ly,167,'#ff530378');wash(lx,ly,74,'#ff6a0ead');wash(lx,ly,28,'#ffc94bee');wash(lx,ly,11,'#fff4c7')
+wash(lx,ly,280,'#ff65003c',.039);wash(lx,ly,245,'#ffa61eaa',.005)
+wash(-lx*1.3,-ly*1.3,55,'#fa391129')
+for(const [x,y,z,v,w] of points){
+const X=x*715+6*sin(t*w),Y=y*606-12*cos(t*v), alpha=(.06+.51*pow(cos(t*v+z*63),6))*(1-(x*x+y*y)*2)
+ctx.fillStyle='rgba(255,188,115,'+alpha+')'
+ctx.fillRect(X,Y,.32+w*w,.32+w*w)
+}
+ctx.globalCompositeOperation='source-over'
+}
+
+function particles(t){
+ctx.globalCompositeOperation='lighter'
+wash(0,0,320,'#6479ad12')
+const b=.2*sin(t*.23)+.18
+ctx.save();ctx.rotate(-.53+.09*sin(t*.3))
+ctx.fillStyle="#d8e8ff";for(let j=0;j<108;j++){
+const v=TAU*(j/108)+.055*sin(t*.51)
+const dir=cos(v)
+for(let i=0;i<270;i++){
+const u=TAU*(i+.06*j)/270+t*.039
+const angle=3*u+.44*sin(2*u+t*.3)+t*.22
+const radius=155+54*cos(angle)
+const l=32+10*cos(u*4+t*.35)
+const w=u*3+v+.44*sin(t*.36+5*u)+t*.24
+const r=radius+l*cos(w)
+const x=r*cos(2*u),y=r*sin(2*u),z=86*sin(angle)+l*sin(w)
+const depth=(z*cos(b)-y*sin(b))/192
+const scale=1+.17*depth
+const xp=scale*x,yp=scale*(y*cos(b)+z*sin(b))
+const light= .09+.69*(.52+.48*cos(w-.9+cos(u*2)))*(.52+.48*sin(u*2+.4))+.11*dir*dir
+const sz=(1.04+.52*depth)*(.7+.58*light)
+ctx.globalAlpha=Math.min(1,light*(.74+.55*depth))
+ctx.fillRect(xp,yp,sz,sz)
+}
+}
+ctx.restore()
+for (const [x,y,z,v,w] of points){
+const f=.23+.21*cos(w*13+t*.32)
+const r=z*z*1.6
+ctx.fillStyle='rgba(199,211,239,'+f*.68+')'
+ctx.fillRect(x*670+6*sin(v*4+t*.25),y*560+5*cos(t*.33+w*12),r,r)
+}
+ctx.globalCompositeOperation='source-over'
+}
+
+function glass(t){
+wash(40,196,234,'#7687bb66',.21)
+ctx.save()
+ctx.rotate(-.51+.08*sin(.38*t))
+const stops=['#fff','#c4e0ff','#829aff','#272c8d','#735ee9','#f1c8ff','#fff6e9','#ffbe88','#ff88b5','#c997fa','#9be2ff','#efffff','#819dfc','#382ee2','#8473fa','#d5edff','#fff']
+for(let k=0;k<3;k++){
+ctx.save()
+ctx.translate((k-1)*109,16*cos(t*.61+k*1.8))
+ctx.rotate(.4*cos(k*.69+t*.3))
+const sx=.49+.16*cos(k*.7+t*.46)
+ctx.scale(sx,1)
+const gradient=ctx.createConicGradient(k*.71+t*.25,0,0)
+stops.forEach((s,i)=>gradient.addColorStop(i/(stops.length-1),s))
+ctx.beginPath();ctx.arc(0,0,184,0,TAU);ctx.arc(0,0,103,0,TAU,true)
+ctx.globalAlpha=.87;ctx.fillStyle=gradient;ctx.fill()
+ctx.globalAlpha=1
+for(let i=0;i<60;i++){
+const u=i/60
+const off=28*pow(u,2)
+ctx.save()
+ctx.translate(-off,off*.44)
+ctx.beginPath();ctx.arc(0,0,182-u*3,0,TAU);ctx.arc(0,0,104+u*2,0,TAU,true)
+ctx.lineWidth=1
+ctx.strokeStyle=gradient;ctx.stroke()
+ctx.restore()
+}
+ctx.translate(-28,12.32)
+const x=128*cos(t*.63+k),y=124*sin(t*.43+k)
+const pearl=colors(ctx.createLinearGradient(-x-52,-y-36,x+53,y+58),[[0,'#eaf9ffa8'],[.22,'#a5bbff55'],[.34,'#dcb7ff44'],[.53,'#ffffffa1'],[.65,'#ffe4d675'],[.95,'#99d7ff7c']])
+ctx.beginPath();ctx.arc(0,0,179,0,TAU);ctx.arc(0,0,106,0,TAU,true);ctx.fillStyle=pearl;ctx.fill()
+ctx.save();ctx.clip();wash(-96,-149,148,'#ffffffdf');wash(106,83,104,'#a6eafa51');ctx.restore()
+ring(179,'#fff',2.2);ring(106,'#ffffffae',1.6)
+for(let i=0;i<9;i++)ring(108+i*8,'#ffffff22',.5)
+ctx.restore()
+}
+ctx.restore()
+}
+
+function render(){
+const w=canvas.width,h=canvas.height
+const unit=Math.min(w/690,h/640)
+ctx.setTransform(unit,0,0,unit,w*(innerWidth<=800?.5:.46),h*(innerWidth<=800?.56:.507))
+ctx.clearRect(-w/unit,-h/unit,2*w/unit,2*h/unit)
+;[null,aperture,particles,glass][scene](time)
+}
+function animate(now){
+if(last)time+=(now-last)*.001
+last=now;render()
+if(live)req=requestAnimationFrame(animate)
+}
+function start(){
+cancelAnimationFrame(req)
+last=0
+play.innerHTML='<svg viewBox="0 0 12 12" style="fill:currentColor;stroke:none">'+(live?'<path d="M2 1h3v10H2zm5 0h3v10H7z"/>':'<path d="M2 0l9 6-9 6z"/>')+'</svg>'
+if(!document.hidden)animate(performance.now())
+}
+function resize(){
+canvas.width=canvas.clientWidth*devicePixelRatio
+canvas.height=canvas.clientHeight*devicePixelRatio
+render()
+}
+function setScene(id){
+scene=id;document.body.dataset.scene=id;time=0
+document.querySelectorAll('[data-id]').forEach(b=>b.setAttribute('aria-pressed',Number(b.dataset.id)===id))
+start()
+}
+addEventListener('resize',resize);document.addEventListener('visibilitychange',start)
+play.onclick=()=>{live=!live;start()}
+document.querySelectorAll('[data-id]').forEach(b=>b.onclick=()=>setScene(Number(b.dataset.id)))
+resize();setScene(Number(location.hash.slice(1))||1)
+</script></body></html>

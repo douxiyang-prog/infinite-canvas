@@ -1,9 +1,10 @@
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, RotateCcw, Save, UploadCloud } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, RotateCcw, Shuffle, Save, UploadCloud } from "lucide-react";
 import { useEffect, useState } from "react";
-import { App, Button, Form, Input, InputNumber, Segmented, Upload } from "antd";
+import { App, Button, Form, Input, InputNumber, Upload } from "antd";
 import type { UploadProps } from "antd";
 import { useTranslation } from "react-i18next";
 
+import { isSpaceScene, spaceImages } from "@/constant/login-background";
 import { BrandLogo } from "@/components/layout/brand-logo";
 import {
     BRANDING_LOGO_TYPES,
@@ -70,25 +71,38 @@ export function BrandingSettings() {
         }
     };
 
-    const logoUploadHandler = (variant: BrandingLogoVariant): UploadProps["beforeUpload"] => async (file) => {
-        if (!BRANDING_LOGO_TYPES.includes(file.type)) {
-            message.error(t("branding.logoTypeInvalid"));
+    const logoUploadHandler =
+        (variant: BrandingLogoVariant): UploadProps["beforeUpload"] =>
+        async (file) => {
+            if (!BRANDING_LOGO_TYPES.includes(file.type)) {
+                message.error(t("branding.logoTypeInvalid"));
+                return Upload.LIST_IGNORE;
+            }
+            if (file.size > MAX_BRANDING_LOGO_BYTES) {
+                message.error(t("branding.logoTooLarge"));
+                return Upload.LIST_IGNORE;
+            }
+            setUploadingLogo(variant);
+            try {
+                applyBranding(await uploadBrandingLogo(file, variant));
+                message.success(variant === "dark" ? t("branding.logoUpdatedDark") : t("branding.logoUpdatedLight"));
+            } catch (error) {
+                message.error(error instanceof Error ? error.message : t("branding.logoUploadFailed"));
+            } finally {
+                setUploadingLogo(null);
+            }
             return Upload.LIST_IGNORE;
-        }
-        if (file.size > MAX_BRANDING_LOGO_BYTES) {
-            message.error(t("branding.logoTooLarge"));
-            return Upload.LIST_IGNORE;
-        }
-        setUploadingLogo(variant);
-        try {
-            applyBranding(await uploadBrandingLogo(file, variant));
-            message.success(variant === "dark" ? t("branding.logoUpdatedDark") : t("branding.logoUpdatedLight"));
-        } catch (error) {
-            message.error(error instanceof Error ? error.message : t("branding.logoUploadFailed"));
-        } finally {
-            setUploadingLogo(null);
-        }
-        return Upload.LIST_IGNORE;
+        };
+
+    const backgroundNames: Record<LoginBackgroundMode, string> = {
+        sunrise: t("branding.sunrise"),
+        galaxy: t("branding.galaxy"),
+        aurora: t("branding.aurora"),
+        rings: t("branding.rings"),
+        original: t("branding.backgroundOriginal"),
+        nebula: t("branding.backgroundNebula"),
+        silk: t("branding.backgroundSilk"),
+        "space-random": t("branding.spaceRandom"),
     };
 
     const saveLoginBackground = async (value: LoginBackgroundMode) => {
@@ -96,7 +110,7 @@ export function BrandingSettings() {
         setSavingBackground(true);
         try {
             applyBranding(await updateLoginBackground(value));
-            message.success(value === "nebula" ? t("branding.backgroundNebulaSaved") : t("branding.backgroundOriginalSaved"));
+            message.success(t("branding.backgroundSaved", { name: backgroundNames[value] }));
         } catch (error) {
             message.error(error instanceof Error ? error.message : t("branding.backgroundSaveFailed"));
         } finally {
@@ -129,7 +143,14 @@ export function BrandingSettings() {
                         <h2 className="text-base font-medium">{t("branding.companyNameTitle")}</h2>
                         <p className="mt-1 text-sm text-stone-500">{t("branding.companyNameDescription")}</p>
                         <Form form={form} layout="vertical" requiredMark={false} onFinish={(values) => void saveCompanyName(values)} className="mt-5">
-                            <Form.Item label={t("branding.nameLabel")} name="companyName" rules={[{ required: true, whitespace: true, message: t("branding.nameRequired") }, { max: 100, message: t("branding.nameMax") }]}>
+                            <Form.Item
+                                label={t("branding.nameLabel")}
+                                name="companyName"
+                                rules={[
+                                    { required: true, whitespace: true, message: t("branding.nameRequired") },
+                                    { max: 100, message: t("branding.nameMax") },
+                                ]}
+                            >
                                 <Input size="large" maxLength={100} showCount />
                             </Form.Item>
                             <Button type="primary" htmlType="submit" loading={savingName} icon={<Save className="size-4" />}>
@@ -173,10 +194,7 @@ export function BrandingSettings() {
                             <span className="absolute left-3 top-2 rounded bg-background/80 px-1.5 py-0.5 text-xs text-stone-500">
                                 X {logoOffsetX}px · Y {logoOffsetY}px
                             </span>
-                            <div
-                                className="absolute left-1/2 top-1/2"
-                                style={{ transform: `translate(calc(-50% + ${logoOffsetX}px), calc(-50% + ${logoOffsetY}px))` }}
-                            >
+                            <div className="absolute left-1/2 top-1/2" style={{ transform: `translate(calc(-50% + ${logoOffsetX}px), calc(-50% + ${logoOffsetY}px))` }}>
                                 <BrandLogo className="h-10 w-auto max-w-32" />
                             </div>
                         </div>
@@ -246,20 +264,41 @@ export function BrandingSettings() {
             </div>
 
             <section className="rounded-xl border border-stone-200 p-5 dark:border-stone-800">
-                <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
+                <div className="flex flex-wrap items-center justify-between gap-4">
                     <div>
                         <h2 className="text-base font-medium">{t("branding.loginBackgroundTitle")}</h2>
                         <p className="mt-1 text-sm text-stone-500">{t("branding.loginBackgroundDescription")}</p>
                     </div>
-                    <Segmented<LoginBackgroundMode>
-                        value={loginBackground}
-                        disabled={savingBackground}
-                        options={[
-                            { label: t("branding.backgroundOriginal"), value: "original" },
-                            { label: t("branding.backgroundNebula"), value: "nebula" },
-                        ]}
-                        onChange={(value) => void saveLoginBackground(value)}
-                    />
+                    <div className="grid w-full grid-cols-2 gap-3 md:grid-cols-4">
+                        {(Object.keys(backgroundNames) as LoginBackgroundMode[]).map((mode) => (
+                            <button
+                                key={mode}
+                                type="button"
+                                className={cn("relative overflow-hidden rounded-lg border text-left transition disabled:cursor-wait", loginBackground === mode ? "border-current ring-1 ring-current" : "border-stone-500/25 hover:border-stone-500")}
+                                disabled={savingBackground}
+                                aria-pressed={loginBackground === mode}
+                                onClick={() => void saveLoginBackground(mode)}
+                            >
+                                {isSpaceScene(mode) ? (
+                                    <img src={spaceImages[mode]} alt="" loading="lazy" className="aspect-video w-full object-cover" />
+                                ) : (
+                                    <span
+                                        className={cn(
+                                            "grid aspect-video w-full place-items-center",
+                                            mode === "original" && "bg-[radial-gradient(#555_1px,transparent_1px)] [background-size:10px_10px]",
+                                            mode === "nebula" && "bg-[radial-gradient(ellipse_at_35%_25%,#434190,transparent_45%),radial-gradient(#b3c3ff_0.7px,#071123_1px)] [background-size:100%_100%,17px_17px]",
+                                            mode === "silk" && "bg-[linear-gradient(150deg,#08091c_10%,#2365f0_36%,#56dfff_40%,#3d33a8_45%,#180d5b_60%,#c28eff_70%,#0b0b26_86%)]",
+                                            mode === "space-random" && "bg-slate-950 text-white",
+                                        )}
+                                    >
+                                        {mode === "space-random" && <Shuffle className="size-6" />}
+                                    </span>
+                                )}
+                                <span className="block px-2.5 py-2 text-xs font-medium">{backgroundNames[mode]}</span>
+                                {loginBackground === mode && <Check className="absolute top-2 right-2 size-5 rounded-full bg-white p-0.5 text-black shadow" />}
+                            </button>
+                        ))}
+                    </div>
                 </div>
             </section>
         </div>

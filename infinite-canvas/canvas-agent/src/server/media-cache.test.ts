@@ -6,11 +6,27 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { findFfmpeg } from "../cgtw/convert.js";
-import { assCaptionPosition, detectColorMatrix, escapeFfmpegFilterPath, exportArgs, parseFfmpegAudioProbe } from "./media-cache.js";
+import { assCaptionPosition, detectColorMatrix, escapeFfmpegFilterPath, exportArgs, parseFfmpegAudioProbe, parseProbeStreams } from "./media-cache.js";
 
 test("parses ffmpeg audio probe metadata without ffprobe", () => {
     assert.deepEqual(parseFfmpegAudioProbe("Stream #0:0: Video: h264, 25 fps\nStream #0:1: Audio: aac, 48000 Hz, stereo, fltp"), { hasAudio: true, channels: 2, sampleRate: 48000, sourceFps: 25 });
     assert.deepEqual(parseFfmpegAudioProbe("Stream #0:0: Video: h264, 29.97 fps\nStream #0:1: Audio: pcm_s16le, 44100 Hz, mono"), { hasAudio: true, channels: 1, sampleRate: 44100, sourceFps: 29.97 });
+});
+
+test("reads silent video fps without an audio stream", () => {
+    const expected = { hasAudio: false, channels: 0, sampleRate: 0, sourceFps: 25 };
+    assert.deepEqual(parseFfmpegAudioProbe("Stream #0:0: Video: prores, 1920x1080, 25 fps, 25 tbr"), expected);
+    assert.deepEqual(parseProbeStreams(JSON.stringify({ streams: [{ codec_type: "video", avg_frame_rate: "0/0", r_frame_rate: "25/1" }] })), expected);
+    assert.equal(parseFfmpegAudioProbe("No such file or directory"), null);
+});
+
+test("keeps fractional source rates and ignores invalid rates", () => {
+    const probe = (rate: string) => parseProbeStreams(JSON.stringify({ streams: [{ codec_type: "video", avg_frame_rate: rate, r_frame_rate: "0/0" }] }));
+    assert.equal(probe("24000/1001")?.sourceFps, 24000 / 1001);
+    assert.equal(parseFfmpegAudioProbe("Video: h264, 23.98 fps\n[Parsed_showinfo_0] config in time_base: 1/24000, frame_rate: 24000/1001")?.sourceFps, 24000 / 1001);
+    assert.equal(probe("25/0"), null);
+    assert.equal(probe("N/A"), null);
+    assert.equal(parseProbeStreams(JSON.stringify({ streams: [{ codec_type: "audio", channels: 2, sample_rate: "48000" }] }))?.sourceFps, 0);
 });
 
 test("maps caption center coordinates into the export resolution", () => {

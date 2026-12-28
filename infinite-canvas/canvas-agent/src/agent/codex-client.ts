@@ -71,6 +71,9 @@ export class CodexAppClient {
     /** 启动并初始化 Codex app-server。 */
     static async start(emit: AgentEmit, onExit: () => void) {
         const launch = codexLaunchCommand();
+        if (process.env.CANVAS_CODEX_LOCAL === "1") {
+            launch.args.push("-c", 'model_provider="openai"', "-c", 'forced_login_method="chatgpt"');
+        }
         logger.info("Starting Codex app-server", { executable: launch.command, args: launch.args });
         const child = spawn(launch.command, launch.args, { stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: launch.env });
         const client = new CodexAppClient(child, emit);
@@ -202,8 +205,11 @@ export class CodexAppClient {
     }
 
     /** 查询当前账号可用的 Codex 模型。 */
-    listModels() {
-        return this.request("model/list", { limit: 100, includeHidden: false });
+    async listModels() {
+        const result = await this.request("model/list", { limit: 100, includeHidden: false });
+        if (process.env.CANVAS_CODEX_LOCAL !== "1") return result;
+        const { config } = await this.request("config/read", { includeLayers: false }, true);
+        return { ...result, preferredModel: config.model };
     }
 
     /** 查询指定工作空间可发现的 Codex Skills。 */

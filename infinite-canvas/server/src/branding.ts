@@ -23,10 +23,17 @@ type LogoRow = RowDataPacket & {
   logo_mime: string | null;
 };
 
+const loginBackgrounds = ["original", "nebula", "silk", "sunrise", "galaxy", "aurora", "rings", "space-random"] as const;
+export type LoginBackgroundMode = (typeof loginBackgrounds)[number];
+
+export function isLoginBackground(value: unknown): value is LoginBackgroundMode {
+  return loginBackgrounds.some((mode) => mode === value);
+}
+
 export type BrandingInfo = {
   companyName: string | null;
   darkLogoUrl: string | null;
-  loginBackground: "original" | "nebula";
+  loginBackground: LoginBackgroundMode;
   loginLogoOffsetX: number;
   loginLogoOffsetY: number;
   logoUrl: string | null;
@@ -54,8 +61,9 @@ export async function getBranding(): Promise<BrandingInfo> {
       row?.dark_logo_mime && darkUpdatedAt
         ? `/api/branding/logo-dark?v=${encodeURIComponent(darkUpdatedAt)}`
         : null,
-    loginBackground:
-      row?.login_background === "nebula" ? "nebula" : "original",
+    loginBackground: isLoginBackground(row?.login_background)
+      ? row.login_background
+      : "original",
     loginLogoOffsetX: Number(row?.login_logo_offset_x ?? 0),
     loginLogoOffsetY: Number(row?.login_logo_offset_y ?? 0),
     logoUrl:
@@ -76,7 +84,7 @@ export async function updateCompanyName(companyName: string) {
 }
 
 export async function updateLoginBackground(
-  loginBackground: "original" | "nebula",
+  loginBackground: LoginBackgroundMode,
 ) {
   await db.execute(
     `INSERT INTO app_settings (id, login_background) VALUES (1, ?)

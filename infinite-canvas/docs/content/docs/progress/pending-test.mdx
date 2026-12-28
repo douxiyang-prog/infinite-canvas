@@ -7,6 +7,18 @@ description: Implemented changes that still need manual verification
 
 The current release needs manual verification in these areas:
 
+- Open login scene 04 on desktop and mobile. Watch the foreground boulder move past the lower left and check the rotating clouds, ring motion and fixed lighting. Verify pause, tab switching, reduced motion, typing and the original 2D fallback with WebGL disabled.
+
+- Choose Codex → 本地 Codex（免 API Key） in the manager. Check login status, refresh after signing in, save without a key and restart. Confirm the local model is selected, saved web channels cannot replace the account, and existing Codex authentication settings stay unchanged. Switch back to each API provider and check its fields.
+
+- On Windows, hide the updated manager in the tray and start fresh chats in Codex Desktop and VS Code. Verify that Canvas tools load without stealing focus, hidden launches stay hidden, and opening the manager manually still brings it forward.
+
+- In Admin > Branding, save each space scene and verify it in a new signed-out session. Check the moving corona, spiral stars, aurora and orbital debris, including pause, reduced motion, mobile layout and custom branding. Random space should pick one of the four scenes when the login page opens and keep it while typing. Existing selections must survive an upgrade.
+- Login background: in Admin > Branding, switch among Original, Nebula and Silk waves. Reopen the login page in another browser to check persistence, custom logos and offsets. Check light/dark themes, mobile, pause/resume, reduced motion and the static fallback with WebGL disabled. Upgrading must keep the selected background.
+- Source frame rate: install the updated Agent Manager and test live CGTW MOV files, including silent 25 fps and 24000/1001 fps media. Select timeline clips with a different pool item active. Check source rates, rapid selection changes, reopen, and Retry after a failed read.
+- CGTW task import: verify single-task rows and multi-task menus in both the episode tree and filtered results. Import two pipelines of the same shot separately, check the latest versions, then repeat one import. Check empty and failed tasks, save/reopen, and verify existing clips remain unchanged. Confirm full-episode import still creates the usual track and upload placeholders.
+- Rough Cut media pool: reopen a grouped project, check CGTW shot folders, local files, ungrouped items, copy/delete, placeholder upload and drag to V1. Check thumbnail frames, hover scrub, double-click to open Source, Esc to return without losing scroll, and collapse/restore independently of the project sidebar. Verify new imports open their folder.
+
 - Local version and offline startup: the app must display `v3.7.0` and open only the bundled changelog. Starting the web app, Agent, or plugin manager must not request the upstream GitHub repository, upstream npm Agent package, or upstream jsDelivr plugin registry; local Agent Manager connection guidance must remain available.
 - Editing Desk track mute: each V/A track must provide a distinct speaker mute button. Muted A tracks must stop preview sound, show silent meters, and be omitted from audio export; muted V tracks must suppress their embedded playback audio without hiding video. Mute state must survive save/reopen and page switches.
 - Playback cache directory: the cache tab must show the active Agent cache root, allow choosing or typing an absolute Windows path, persist it across Agent restarts, and route CGTW previews, waveform files, MOV/MP4 conversion, and exports into the new root. Restoring the default must return to `~/.infinite-canvas`; clearing cache must clean both `media-cache` and `cgtw-cache` under the active root.

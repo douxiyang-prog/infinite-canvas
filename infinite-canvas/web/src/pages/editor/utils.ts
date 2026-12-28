@@ -1,3 +1,4 @@
+import { probeMediaAudio } from "@/services/api/media-cache";
 import { fetchEditorCgtwTasks, type CgtwFileList, type CgtwTask } from "@/services/api/cgtw";
 
 import type { ReviewItem } from "./types";
@@ -23,6 +24,27 @@ export function formatFrameTimecode(frames: number, fps = EDITOR_FPS) {
 export function formatBytes(bytes = 0) {
     if (bytes >= 1048576) return `${(bytes / 1048576).toFixed(1)} MB`;
     return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+// The timeline and inspector can request the same file concurrently. Keep successful
+// probes for the lifetime of this item, and allow failures to be retried.
+const videoMetadata = new WeakMap<ReviewItem, ReturnType<typeof probeMediaAudio>>();
+
+export function probeVideoMetadata(item: ReviewItem) {
+    const cached = videoMetadata.get(item);
+    if (cached) return cached;
+    const request = probeMediaAudio({ source: item.sourcePath, url: item.url }).then(
+        (metadata) => {
+            if (!metadata.sourceFps) videoMetadata.delete(item);
+            return metadata;
+        },
+        (error) => {
+            videoMetadata.delete(item);
+            throw error;
+        },
+    );
+    videoMetadata.set(item, request);
+    return request;
 }
 
 export function readMediaDuration(url: string, kind: "video" | "audio"): Promise<number> {

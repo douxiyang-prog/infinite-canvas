@@ -100,6 +100,10 @@ type CodexRequestSpec = {
         params: { threadId: string };
         result: { status: "notLoaded" | "notSubscribed" | "unsubscribed" };
     };
+    "config/read": {
+        params: { includeLayers: boolean };
+        result: { config: { model?: string | null } };
+    };
     "model/list": {
         params: { limit: number; includeHidden: boolean };
         result: { data: CodexModel[]; nextCursor: string | null };

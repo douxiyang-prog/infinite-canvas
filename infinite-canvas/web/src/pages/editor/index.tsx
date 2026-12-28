@@ -1,16 +1,16 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { App, Button, Empty, Input, Modal, Progress, Segmented, Select, Spin } from "antd";
+import { App, Button, Dropdown, Empty, Input, Modal, Progress, Segmented, Select, Spin } from "antd";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, ChevronRight, Copy, Download, FolderOpen, MonitorPlay, PanelBottomClose, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Pencil, Plus, RefreshCw, Save, Trash2, Upload } from "lucide-react";
+import { ChevronDown, ChevronRight, Copy, Download, FolderOpen, MonitorPlay, PanelBottomClose, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Pencil, Plus, RefreshCw, Save, Trash2 } from "lucide-react";
 import { nanoid } from "nanoid";
 
 import { CgtwConnect, CGTW_SESSION_KEY } from "@/components/cgtw/cgtw-connect";
 import { CgtwStatusTag } from "@/components/cgtw/cgtw-status-tag";
 import { cn } from "@/lib/utils";
-import { fetchCgtwFacets, fetchCgtwFiles, fetchCgtwProjects, fetchCgtwSession, cgtwFileUrl, type CgtwFileEntry, type CgtwTask } from "@/services/api/cgtw";
+import { fetchCgtwFacets, fetchCgtwFiles, fetchCgtwProjects, fetchCgtwSession, cgtwFileUrl, type CgtwTask } from "@/services/api/cgtw";
 import { canvasFileUrl } from "@/services/api/files";
-import { clearAgentMediaCache, getAgentMediaCacheConfig, probeMediaAudio, setAgentMediaCacheDirectory } from "@/services/api/media-cache";
+import { clearAgentMediaCache, getAgentMediaCacheConfig, setAgentMediaCacheDirectory } from "@/services/api/media-cache";
 import { completeEditorAgentCommand, fetchEditorAgentCommands, heartbeatEditorAgent, registerEditorAgent, unregisterEditorAgent, updateEditorAgentState, type EditorAgentCommand } from "@/services/api/editor-agent";
 import { selectAgentProjectDirectory, selectAgentProjectSaveFile, writeAgentProjectFile } from "@/services/api/media-cache";
 import { uploadMediaFile } from "@/services/file-storage";
@@ -18,6 +18,7 @@ import { useAgentStore } from "@/stores/use-agent-store";
 import { useEditorSessionStore } from "@/stores/use-editor-session-store";
 import { useCgtwStore } from "@/stores/use-cgtw-store";
 
+import { MediaPool } from "./media-pool";
 import { RoughCut, type RoughCutHandle } from "./rough-cut";
 import { audioTrackIds } from "./audio-tracks";
 import { executeEditorAgentCommand } from "./editor-agent-commands";
@@ -33,7 +34,7 @@ import { ManualImportDialog } from "./manual-import-dialog";
 import { ProjectFileDialog } from "./project-file-dialog";
 import { ShotVersions, VersionPickerDialog, type ShotVersion } from "./shot-versions";
 import { EditorSubmitDialog } from "./submit-dialog";
-import { EDITOR_FPS, fetchEpisodeTasks, formatBytes, formatTimecode, groupByShot, mapLimit, mergeReviewItems, withCgtwFilePaths } from "./utils";
+import { EDITOR_FPS, fetchEpisodeTasks, formatBytes, formatTimecode, groupByShot, mapLimit, mergeReviewItems, probeVideoMetadata, withCgtwFilePaths } from "./utils";
 import { isAudioTrackId, type CaptionBlock, type CaptionStyle, type EditorProjectMeta, type EditorTimeline, type MediaGroup, type ReviewItem, type ReviewNote, type TimelineClip, type TimelineProject, type TimelineSpec, type TimelineTrack } from "./types";
 
 type EpisodeState = { tasks?: CgtwTask[]; loading: boolean; expanded: boolean };
@@ -64,12 +65,22 @@ export default function EditorPage() {
     const [shotCounts, setShotCounts] = useState<Record<string, Record<string, number>>>({});
     const [items, setItems] = useState<ReviewItem[]>([]);
     const [mediaGroups, setMediaGroups] = useState<MediaGroup[]>([]);
-    const [expandedGroups, setExpandedGroups] = useState<Set<string>>(() => new Set());
+    const [monitor, setMonitor] = useState<"pool" | "source">("pool");
+    const [monitorHidden, setMonitorHidden] = useState(false);
+    const [poolFolder, setPoolFolder] = useState("");
+    const [poolRevision, setPoolRevision] = useState(0);
+    const showPool = (folder = "") => {
+        setPoolFolder(folder);
+        setPoolRevision((value) => value + 1);
+        setMonitor("pool");
+        setMonitorHidden(false);
+        setMode("rough");
+    };
     const [currentId, setCurrentId] = useState("");
     const [timelineSpec, setTimelineSpec] = useState<TimelineSpec | null>(null);
-    const [importing, setImporting] = useState<{ eps: string; done: number; total: number } | null>(null);
+    const [importing, setImporting] = useState<{ eps: string; taskId?: string; done: number; total: number } | null>(null);
     const [uploadingId, setUploadingId] = useState("");
-    const [leftTab, setLeftTab] = useState<"media" | "cgtw" | "local">("cgtw");
+    const [leftTab, setLeftTab] = useState<"cgtw" | "local">("cgtw");
     const [filters, setFilters] = useState<EditorFilters>(DEFAULT_EDITOR_FILTERS);
     const [keyword, setKeyword] = useState("");
     const [sidebarWidth, setSidebarWidth] = useState(() => {
@@ -156,7 +167,8 @@ export default function EditorPage() {
         setShotCounts({});
         setNotes([]);
         setMediaGroups([]);
-        setExpandedGroups(new Set());
+        setMonitor("pool");
+        setPoolFolder("");
         setTimelines([]);
         setActiveTimelineId("");
         setSelectedClip(null);
@@ -190,21 +202,30 @@ export default function EditorPage() {
         return [...groups.entries()].map(([eps, tasks]) => ({ eps, tasks })).sort((a, b) => a.eps.localeCompare(b.eps, undefined, { numeric: true }));
     }, [filteredTasks.data]);
     const current = items.find((item) => item.id === currentId) ?? null;
+    const replaceItem = items.find((item) => item.id === replaceItemId) ?? null;
+    const detailItem = selectedClip ? items.find((item) => item.id === selectedClip.itemId) ?? null : current;
+    const [probeError, setProbeError] = useState<{ item: ReviewItem; message: string } | null>(null);
+    const [probeRetry, setProbeRetry] = useState(0);
     useEffect(() => {
-        if (!current || current.kind !== "file" || current.importKind !== "video" || current.sourceFps) return;
+        setProbeError(null);
+        if (detailItem?.kind !== "file" || detailItem.importKind !== "video" || detailItem.sourceFps) return;
         let cancelled = false;
-        void probeMediaAudio({ source: current.sourcePath, url: current.url })
-            .then((metadata) => {
-                if (cancelled || !metadata.sourceFps) return;
-                setItems((previous) => previous.map((item) => item.id === current.id ? { ...item, sourceFps: metadata.sourceFps, hasAudio: metadata.hasAudio, audioChannels: metadata.channels, audioSampleRate: metadata.sampleRate } : item));
+        void probeVideoMetadata(detailItem)
+            .then(({ sourceFps, hasAudio, channels, sampleRate }) => {
+                if (cancelled) return;
+                if (!sourceFps) {
+                    setProbeError({ item: detailItem, message: t("editor.inspector.noFrameRate") });
+                    return;
+                }
+                setItems((previous) => previous.map((item) => item === detailItem ? { ...item, sourceFps, hasAudio, audioChannels: channels, audioSampleRate: sampleRate } : item));
             })
-            .catch(() => undefined);
+            .catch((error) => {
+                if (!cancelled) setProbeError({ item: detailItem, message: error instanceof Error ? error.message : t("editor.inspector.noFrameRate") });
+            });
         return () => {
             cancelled = true;
         };
-    }, [current?.id, current?.sourceFps, current?.sourcePath, current?.url]);
-    const replaceItem = items.find((item) => item.id === replaceItemId) ?? null;
-    const detailItem = selectedClip ? (items.find((item) => item.id === selectedClip.itemId) ?? current) : current;
+    }, [detailItem, agentUrl, agentToken, probeRetry, t]);
     const detailApproval = detailItem ? (approvals[detailItem.id] ?? "pending") : "pending";
     const currentApproval = current ? (approvals[current.id] ?? "pending") : "pending";
     const projectCode = projects.data?.find((item) => item.db === db)?.code || db;
@@ -213,29 +234,12 @@ export default function EditorPage() {
         const latest = new Map<string, ReviewItem>();
         for (const item of items) {
             if (item.kind !== "file") continue;
-            const current = latest.get(item.shot);
-            if (!current || (item.version ?? 0) > (current.version ?? 0)) latest.set(item.shot, item);
+            const key = item.taskId ? JSON.stringify([item.db, item.taskId]) : item.shot;
+            const current = latest.get(key);
+            if (!current || (item.version ?? 0) > (current.version ?? 0)) latest.set(key, item);
         }
         return new Set([...latest.values()].map((item) => item.id));
     }, [items]);
-    const playlistGroups = useMemo(() => {
-        const groups = new Map<string, ReviewItem[]>();
-        for (const item of items) {
-            const key = `${item.eps}|${item.shot}`;
-            groups.set(key, [...(groups.get(key) ?? []), item]);
-        }
-        return [...groups.entries()];
-    }, [items]);
-
-    const itemsByGroup = useMemo(() => {
-        const groups = new Map<string, ReviewItem[]>();
-        for (const item of items) {
-            if (!item.groupId) continue;
-            groups.set(item.groupId, [...(groups.get(item.groupId) ?? []), item]);
-        }
-        return groups;
-    }, [items]);
-
     const trackLabels = useMemo(() => {
         const labels: Partial<Record<TimelineTrack["id"], string>> = {};
         for (const group of mediaGroups) {
@@ -248,15 +252,6 @@ export default function EditorPage() {
     const resetFilters = () => {
         setFilters(DEFAULT_EDITOR_FILTERS);
         setKeyword("");
-    };
-
-    const toggleGroup = (groupId: string) => {
-        setExpandedGroups((previous) => {
-            const next = new Set(previous);
-            if (next.has(groupId)) next.delete(groupId);
-            else next.add(groupId);
-            return next;
-        });
     };
 
     const loadEpisode = async (eps: string, expanded: boolean) => {
@@ -418,6 +413,31 @@ export default function EditorPage() {
         setMode("rough");
     };
 
+    const fetchTaskReviews = async (eps: string, task: CgtwTask) => {
+        const shot = task.shot || task.id;
+        const list = await fetchCgtwFiles(db, task.id, "review");
+        return withCgtwFilePaths(list)
+            .filter((file) => !file.isDir && file.importKind)
+            .map((file) => ({
+                id: `${db}|${task.id}|${file.name}|${file.mtime}`,
+                kind: "file" as const,
+                db,
+                eps,
+                shot,
+                taskId: task.id,
+                taskIds: [task.id],
+                pipeline: task.pipeline,
+                name: file.name,
+                version: file.version,
+                importKind: file.importKind,
+                title: `${shot} · ${task.pipeline} · v${file.version ?? "?"}`,
+                url: cgtwFileUrl(db, task.id, "review", file.name),
+                size: file.size,
+                mtime: file.mtime,
+                sourcePath: file.path,
+            }));
+    };
+
     const importEpisode = async (eps: string, tasksOverride?: CgtwTask[]) => {
         if (!db || importing) return;
         setImporting({ eps, done: 0, total: 1 });
@@ -430,13 +450,7 @@ export default function EditorPage() {
             setImporting({ eps, done: 0, total: Math.max(tasks.length, 1) });
             let done = 0;
             const scanned = await mapLimit(tasks, 4, async (task) => {
-                let files: CgtwFileEntry[] = [];
-                try {
-                    const list = await fetchCgtwFiles(db, task.id, "review");
-                    files = withCgtwFilePaths(list).filter((entry) => !entry.isDir && entry.importKind);
-                } catch {
-                    files = [];
-                }
+                const files = await fetchTaskReviews(eps, task).catch(() => []);
                 done += 1;
                 setImporting((previous) => (previous ? { ...previous, done } : previous));
                 return { task, files };
@@ -445,33 +459,11 @@ export default function EditorPage() {
             const nextItems: ReviewItem[] = [];
             const counts: Record<string, number> = {};
             for (const group of groups) {
-                const files: ReviewItem[] = [];
-                for (const task of group.tasks) {
-                    for (const file of filesByTask.get(task.id) ?? []) {
-                        files.push({
-                            id: `${db}|${task.id}|${file.name}|${file.mtime}`,
-                            kind: "file",
-                            db,
-                            eps,
-                            shot: group.shot,
-                            taskId: task.id,
-                            pipeline: task.pipeline,
-                            name: file.name,
-                            version: file.version,
-                            importKind: file.importKind,
-                            title: `${group.shot} · ${task.pipeline} · v${file.version ?? "?"}`,
-                            url: cgtwFileUrl(db, task.id, "review", file.name),
-                            size: file.size,
-                            mtime: file.mtime,
-                            sourcePath: file.path,
-                            taskIds: group.tasks.map((entry) => entry.id),
-                        });
-                    }
-                }
+                const files = group.tasks.flatMap((task) => filesByTask.get(task.id) ?? []);
                 const unique = [...new Map(files.map((item) => [item.id, item])).values()].sort((a, b) => (b.version ?? 0) - (a.version ?? 0));
                 counts[group.shot] = unique.length;
                 if (unique.length) {
-                    nextItems.push(unique[0]);
+                    nextItems.push({ ...unique[0], taskIds: group.tasks.map((task) => task.id) });
                 } else {
                     const task = group.tasks[0];
                     nextItems.push({
@@ -558,7 +550,7 @@ export default function EditorPage() {
                 setTimelineSpec({ token: nanoid(), eps, track: targetTrack, groupId, shots: timelineShots });
                 setMode("rough");
             }
-            setLeftTab("media");
+            showPool(group.id);
             ensureProject(eps);
             if (targetTrack && timelineShots.length) {
                 setCurrentId(timelineShots[0].itemId);
@@ -579,11 +571,11 @@ export default function EditorPage() {
         }
     };
 
-    const importManual = (input: { source: "manual" | "local"; eps: string; items: ReviewItem[] }) => {
+    const importManual = (input: { source: "manual" | "local"; eps: string; items: ReviewItem[]; folderName?: string }) => {
         if (!db || !input.items.length) return;
         ensureProject(input.eps);
         const groupId = nanoid();
-        let name = `${projectCode || db}_${input.eps}_${batchStamp()}`;
+        let name = input.folderName || `${projectCode || db}_${input.eps}_${batchStamp()}`;
         if (mediaGroups.some((group) => group.name === name)) name = `${name}_${String(Date.now()).slice(-3)}`;
         const existing = new Set(items.map((item) => item.id));
         const tagged = input.items.map((item) => {
@@ -603,9 +595,36 @@ export default function EditorPage() {
         };
         setMediaGroups((previous) => [group, ...previous]);
         setItems((previous) => [...previous, ...tagged]);
-        setLeftTab("media");
+        showPool(group.id);
         setCurrentId(tagged[0].id);
         message.success(t("editor.manual.imported", { n: tagged.length }));
+    };
+
+    const importTask = async (eps: string, task: CgtwTask) => {
+        if (!db || importing) return;
+        setImporting({ eps, taskId: task.id, done: 0, total: 1 });
+        try {
+            const files = await fetchTaskReviews(eps, task);
+            if (useCgtwStore.getState().db !== db || projectRef.current?.id !== project?.id) return;
+            const latest = files.sort((a, b) => (b.version ?? 0) - (a.version ?? 0) || b.mtime.localeCompare(a.mtime))[0];
+            if (!latest) {
+                message.info(t("editor.manual.noVersions"));
+                return;
+            }
+            const existing = items.find((item) => item.kind === "file" && item.db === db && item.taskId === task.id && item.name === latest.name && item.mtime === latest.mtime);
+            if (existing) {
+                showPool(existing.groupId);
+                setCurrentId(existing.id);
+                message.info(t("editor.versions.already"));
+                return;
+            }
+            const folderName = [eps, latest.shot, task.pipeline, latest.version != null ? `v${latest.version}` : null].filter(Boolean).join(" · ");
+            importManual({ source: "manual", eps, items: [latest], folderName });
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : t("editor.messages.importFailed"));
+        } finally {
+            setImporting(null);
+        }
     };
 
     const uploadFor = async (item: ReviewItem, file: File) => {
@@ -663,30 +682,61 @@ export default function EditorPage() {
         setCurrentId(placeholder.id);
     };
 
-    const renderShotRow = (eps: string, group: { shot: string; tasks: CgtwTask[] }, counts?: Record<string, number>) => (
-        <div key={group.shot} className="flex cursor-pointer items-center gap-2 px-4 py-1 text-[11px] text-stone-500 hover:bg-black/5 dark:hover:bg-white/5" onClick={() => selectShot(eps, group)}>
-            <span className="shrink-0 text-stone-700 dark:text-stone-300">{group.shot}</span>
-            <span className="min-w-0 truncate">
-                {group.tasks
-                    .map((task) => task.pipeline)
-                    .filter(Boolean)
-                    .join(" / ")}
-            </span>
-            <CgtwStatusTag status={group.tasks[0]?.status || ""} />
-            {counts && counts[group.shot] === 0 ? (
-                <button
-                    type="button"
-                    className="ml-auto shrink-0 rounded border border-stone-200 px-1.5 py-0.5 text-[10px] hover:bg-black/5 dark:border-stone-700 dark:hover:bg-white/10"
-                    onClick={(event) => {
-                        event.stopPropagation();
-                        selectPlaceholder(eps, group.shot);
-                    }}
-                >
-                    {t("editor.upload")}
+    const renderShotRow = (eps: string, group: { shot: string; tasks: CgtwTask[] }, counts?: Record<string, number>) => {
+        const { shot, tasks } = group;
+        const multiple = tasks.length > 1;
+        const pipelines = tasks.map((task) => task.pipeline).filter(Boolean).join(" / ");
+        const busy = tasks.some((task) => task.id === importing?.taskId);
+        const title = multiple ? t("editor.pickTask", { shot }) : t("editor.importTask", { shot, pipeline: pipelines });
+        const action = (
+            <button
+                type="button"
+                className="relative flex h-6 shrink-0 items-center justify-center rounded pr-3 pl-1 text-xs text-stone-700 hover:bg-amber-500/10 hover:text-amber-600 disabled:opacity-50 dark:text-stone-200 dark:hover:text-amber-400"
+                title={title}
+                aria-label={title}
+                disabled={!!importing}
+                onClick={multiple ? undefined : () => void importTask(eps, tasks[0])}
+            >
+                {busy ? <Spin size="small" /> : t("editor.importAction")}
+                {multiple && <ChevronDown className="absolute right-0 size-3" />}
+            </button>
+        );
+        return (
+            <div key={shot} className="flex items-center gap-1 pr-2 pl-2 text-[11px] text-stone-500 hover:bg-black/5 dark:hover:bg-white/5">
+                <button type="button" className="flex min-w-0 flex-1 items-center gap-1 py-1 text-left" title={`${shot} · ${pipelines} · ${tasks[0].status}`} onClick={() => selectShot(eps, group)}>
+                    <span className="max-w-[55%] shrink-0 truncate text-stone-700 dark:text-stone-300">{shot}</span>
+                    <span className="min-w-0 truncate">{pipelines}</span>
+                    <CgtwStatusTag status={tasks[0].status} className="max-w-[45%] px-1.5" />
                 </button>
-            ) : null}
-        </div>
-    );
+                {counts?.[shot] === 0 && (
+                    <button type="button" className="shrink-0 rounded border border-stone-500/30 px-1 text-[10px] hover:bg-stone-500/10" onClick={() => selectPlaceholder(eps, shot)}>
+                        {t("editor.upload")}
+                    </button>
+                )}
+                {multiple ? (
+                    <Dropdown
+                        trigger={["click"]}
+                        placement="bottomRight"
+                        disabled={!!importing}
+                        menu={{
+                            items: tasks.map((task) => ({
+                                key: task.id,
+                                label: (
+                                    <span className="flex items-center gap-3 text-xs" title={task.id}>
+                                        <span className="flex-1">{[task.pipeline || task.id, task.artist].filter(Boolean).join(" · ")}</span>
+                                        <CgtwStatusTag status={task.status} />
+                                    </span>
+                                ),
+                                onClick: () => void importTask(eps, task),
+                            })),
+                        }}
+                    >
+                        {action}
+                    </Dropdown>
+                ) : action}
+            </div>
+        );
+    };
 
     const importShotVersion = async (base: ReviewItem, version: ShotVersion, target: "pool" | "timeline", color?: string) => {
         if (!base.db || !version.taskId) return;
@@ -714,7 +764,9 @@ export default function EditorPage() {
             message.info(t("editor.versions.already"));
             return;
         }
-        const sameShot = target === "pool" ? items.filter((item) => item.id !== candidate.id && item.eps === base.eps && item.shot === base.shot && item.kind === "file") : [];
+        const sameShot = target === "pool"
+            ? items.filter((item) => item.id !== candidate.id && item.db === base.db && item.eps === base.eps && item.shot === base.shot && (item.taskId === version.taskId || item.id === base.id) && item.kind === "file")
+            : [];
         if (target === "timeline" && base.id !== candidate.id) {
             const confirmed = await ask(
                 t("editor.versions.replaceTimelineTitle"),
@@ -771,16 +823,12 @@ export default function EditorPage() {
         const placeholder = items.find((item) => item.eps === eps && item.shot === shot && item.kind === "placeholder");
         if (placeholder) {
             setCurrentId(placeholder.id);
-            setLeftTab("media");
+            showPool(placeholder.groupId);
             return;
         }
         message.info(t("editor.messages.placeholderHint"));
     };
 
-    useEffect(() => {
-        if (leftTab !== "media" || !currentId) return;
-        document.querySelector('[data-editor-active-version="true"]')?.scrollIntoView({ block: "nearest" });
-    }, [currentId, leftTab]);
 
     const addNote = () => {
         if (!current || !noteText.trim()) return;
@@ -803,7 +851,8 @@ export default function EditorPage() {
         if (session.project?.projectDb) setDb(session.project.projectDb);
         setItems([...session.items]);
         setMediaGroups([...session.mediaGroups]);
-        setExpandedGroups(new Set());
+        setMonitor("pool");
+        setPoolFolder("");
         setTimelines([...session.timelines]);
         setActiveTimelineId(session.activeTimelineId);
         setNotes([...session.notes]);
@@ -858,7 +907,8 @@ export default function EditorPage() {
         if (value.projectDb) setDb(value.projectDb);
         setItems((value.items || []).map(rehydrateItem));
         setMediaGroups(value.mediaGroups || []);
-        setExpandedGroups(new Set());
+        setMonitor("pool");
+        setPoolFolder("");
         setNotes(value.notes || []);
         setCaptions(value.captions || []);
         setCaptionStyle(value.captionStyle || DEFAULT_CAPTION_STYLE);
@@ -1167,7 +1217,7 @@ export default function EditorPage() {
         setMediaGroups((previous) => [group, ...previous]);
         setItems((previous) => [...previous, ...incomingItems]);
         setCurrentId(incomingItems[0].id);
-        setLeftTab("media");
+        showPool(group.id);
         message.success(t("editor.messages.canvasSubmitted", { n: incomingItems.length }));
     }, [sessionReady, editorInbox]);
 
@@ -1267,11 +1317,6 @@ export default function EditorPage() {
         const confirmed = await ask(t("editor.media.deleteTitle"), t("editor.media.deleteBatchContent", { name: group.name, n: ids.size }), t("editor.media.delete"));
         if (!confirmed) return;
         setMediaGroups((previous) => previous.filter((entry) => entry.id !== group.id));
-        setExpandedGroups((previous) => {
-            const next = new Set(previous);
-            next.delete(group.id);
-            return next;
-        });
         setItems((previous) => previous.filter((item) => !ids.has(item.id)));
         forgetDeletedItems(ids);
     };
@@ -1289,53 +1334,6 @@ export default function EditorPage() {
         setItems((previous) => [...previous, ...copied]);
         message.success(t("editor.media.copied", { n: copied.length }));
     };
-
-    const renderMediaItem = (item: ReviewItem) => (
-        <div
-            key={item.id}
-            draggable={item.kind === "file" && Boolean(item.url)}
-            data-editor-active-version={currentId === item.id ? "true" : undefined}
-            className={cn("group flex items-center gap-1 rounded px-1.5 py-1 text-xs", currentId === item.id ? "bg-amber-500/10" : "hover:bg-black/5 dark:hover:bg-white/5")}
-            onDragStart={(event) => {
-                if (item.kind !== "file" || !item.url) {
-                    event.preventDefault();
-                    return;
-                }
-                event.dataTransfer.effectAllowed = "copy";
-                event.dataTransfer.setData("application/x-infinite-canvas-media", item.id);
-                event.dataTransfer.setData("text/plain", item.id);
-                setCurrentId(item.id);
-            }}
-        >
-            <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setCurrentId(item.id)}>
-                <div className="truncate text-stone-700 dark:text-stone-200">
-                    {item.kind === "placeholder" ? `${t("editor.rough.notUploaded")} · ${item.shot}` : item.title}
-                    {latestSet.has(item.id) ? <span className="ml-1 rounded bg-amber-500/15 px-1 text-[9px] text-amber-500">{t("editor.latest")}</span> : null}
-                </div>
-                <div className="text-[10px] text-stone-400">
-                    {item.kind === "placeholder" ? t("editor.emptyShot") : `${item.importKind === "video" ? t("editor.video") : item.importKind === "audio" ? t("editor.audio") : t("editor.image")} · ${formatBytes(item.size)}`}
-                </div>
-            </button>
-            {item.kind === "placeholder" ? (
-                <label className="shrink-0 cursor-pointer rounded px-1 py-0.5 text-stone-400 hover:bg-black/5 dark:hover:bg-white/10" title={t("editor.uploadTitle")}>
-                    {uploadingId === item.id ? <Spin size="small" /> : <Upload className="size-3.5" />}
-                    <input
-                        type="file"
-                        accept="video/*,audio/*,image/*"
-                        className="hidden"
-                        onChange={(event) => {
-                            const file = event.target.files?.[0];
-                            if (file) void uploadFor(item, file);
-                            event.target.value = "";
-                        }}
-                    />
-                </label>
-            ) : null}
-            <button type="button" className="shrink-0 rounded px-1 py-0.5 text-stone-400 hover:bg-black/5 hover:text-red-500 dark:hover:bg-white/10" title={t("editor.media.delete")} onClick={() => void deleteItem(item)}>
-                <Trash2 className="size-3.5" />
-            </button>
-        </div>
-    );
 
     const exportFcpXml = async () => {
         const clips = playerRef.current?.getClips() ?? [];
@@ -1726,16 +1724,6 @@ export default function EditorPage() {
                             type="button"
                             className={cn(
                                 "min-w-0 flex-1 truncate rounded px-1 py-1 text-[11px]",
-                                leftTab === "media" ? "bg-stone-100 font-medium text-stone-950 dark:bg-stone-800 dark:text-stone-100" : "text-stone-500 hover:bg-black/5 dark:hover:bg-white/10",
-                            )}
-                            onClick={() => setLeftTab("media")}
-                        >
-                            {t("editor.tabs.media")}
-                        </button>
-                        <button
-                            type="button"
-                            className={cn(
-                                "min-w-0 flex-1 truncate rounded px-1 py-1 text-[11px]",
                                 leftTab === "cgtw" ? "bg-stone-100 font-medium text-stone-950 dark:bg-stone-800 dark:text-stone-100" : "text-stone-500 hover:bg-black/5 dark:hover:bg-white/10",
                             )}
                             onClick={() => setLeftTab("cgtw")}
@@ -1814,7 +1802,7 @@ export default function EditorPage() {
                                         </button>
                                     ) : null}
                                 </div>
-                                {importing ? (
+                                {importing && !importing.taskId ? (
                                     <div className="border-y border-stone-200 px-3 py-2 dark:border-stone-800">
                                         <Progress percent={Math.round((importing.done / Math.max(1, importing.total)) * 100)} size="small" showInfo={false} />
                                         <div className="text-[11px] text-stone-400">{t("editor.scan", { eps: importing.eps, done: importing.done, total: importing.total })}</div>
@@ -1843,7 +1831,7 @@ export default function EditorPage() {
                                                                 size="small"
                                                                 type="text"
                                                                 disabled={!!importing}
-                                                                loading={importing?.eps === eps}
+                                                                loading={importing?.eps === eps && !importing.taskId}
                                                                 onClick={(event) => {
                                                                     event.stopPropagation();
                                                                     void importEpisode(eps, tasks);
@@ -1892,7 +1880,7 @@ export default function EditorPage() {
                                                             size="small"
                                                             type="text"
                                                             disabled={!!importing}
-                                                            loading={importing?.eps === eps}
+                                                            loading={importing?.eps === eps && !importing.taskId}
                                                             onClick={(event) => {
                                                                 event.stopPropagation();
                                                                 void importEpisode(eps);
@@ -1920,7 +1908,7 @@ export default function EditorPage() {
                                 <div className="border-t border-stone-200 p-2 text-[10px] leading-4 text-stone-500 dark:border-stone-800">{t("editor.treeHint")}</div>
                             </div>
                         )
-                    ) : leftTab === "local" ? (
+                    ) : (
                         <div className="flex min-h-0 flex-1 flex-col">
                             <div className="flex h-8 shrink-0 items-center gap-2 border-b border-stone-200 px-3 text-xs text-stone-500 dark:border-stone-800">
                                 <FolderOpen className="size-3.5" /> {t("editor.local.project")}
@@ -1994,70 +1982,6 @@ export default function EditorPage() {
                                 <div className="mt-3 border-t border-stone-200 pt-2 text-[10px] leading-4 text-stone-400 dark:border-stone-800">{t("editor.local.hint")}</div>
                             </div>
                         </div>
-                    ) : (
-                        <div className="flex min-h-0 flex-1 flex-col">
-                            <div className="flex h-8 shrink-0 items-center gap-2 border-b border-stone-200 px-3 text-xs text-stone-500 dark:border-stone-800">
-                                <FolderOpen className="size-3.5" /> {t("editor.mediaTitle")}
-                                <button type="button" className="ml-auto inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11px] text-stone-600 hover:bg-black/5 dark:text-stone-300 dark:hover:bg-white/10" onClick={() => setManualOpen(true)}>
-                                    <Plus className="size-3" /> {t("editor.media.importAction")}
-                                </button>
-                                <span className="text-[10px] text-stone-400">{items.length}</span>
-                            </div>
-                            <div className="min-h-0 flex-1 overflow-auto p-2">
-                                {!items.length && !mediaGroups.length ? (
-                                    <Empty className="mt-8" image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("editor.importEmpty")} />
-                                ) : (
-                                    <>
-                                        {mediaGroups.map((group) => {
-                                            const groupItems = itemsByGroup.get(group.id) ?? [];
-                                            const expanded = expandedGroups.has(group.id);
-                                            return (
-                                                <div key={group.id} className="mb-1">
-                                                    <div className={cn("flex items-center gap-1 rounded px-1 py-1 text-xs hover:bg-black/5 dark:hover:bg-white/10", expanded && "bg-black/[0.03] dark:bg-white/[0.04]")}>
-                                                        <button type="button" className="flex min-w-0 flex-1 items-center gap-1 text-left" onClick={() => toggleGroup(group.id)}>
-                                                            {expanded ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
-                                                            <span className="min-w-0 flex-1 truncate font-medium">{group.name}</span>
-                                                            {group.track ? <span className="shrink-0 rounded bg-stone-200 px-1 text-[9px] text-stone-600 dark:bg-stone-800 dark:text-stone-300">{group.track}</span> : null}
-                                                            <span className="shrink-0 text-[10px] text-stone-400">{groupItems.length}</span>
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            className="shrink-0 rounded p-0.5 text-stone-400 hover:bg-black/5 hover:text-stone-700 dark:hover:bg-white/10 dark:hover:text-stone-200"
-                                                            title={t("editor.media.copy")}
-                                                            onClick={() => copyGroup(group)}
-                                                        >
-                                                            <Copy className="size-3.5" />
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            className="shrink-0 rounded p-0.5 text-stone-400 hover:bg-black/5 hover:text-red-500 dark:hover:bg-white/10"
-                                                            title={t("editor.media.delete")}
-                                                            onClick={() => void deleteGroup(group)}
-                                                        >
-                                                            <Trash2 className="size-3.5" />
-                                                        </button>
-                                                    </div>
-                                                    {expanded ? <div className="mt-0.5 space-y-0.5 pl-4">{groupItems.map(renderMediaItem)}</div> : null}
-                                                </div>
-                                            );
-                                        })}
-                                        {!mediaGroups.length && playlistGroups.length ? (
-                                            <div className="mb-2">
-                                                <div className="mb-1 px-1 text-[10px] text-stone-400">{t("editor.media.fallback")}</div>
-                                                {playlistGroups.map(([key, groupItems]) => (
-                                                    <div key={key} className="mb-2">
-                                                        <div className="mb-1 px-1 text-[10px] text-stone-400">
-                                                            {groupItems[0].eps} · {groupItems[0].shot}
-                                                        </div>
-                                                        {groupItems.map(renderMediaItem)}
-                                                    </div>
-                                                ))}
-                                            </div>
-                                        ) : null}
-                                    </>
-                                )}
-                            </div>
-                        </div>
                     )}
                     <button
                         type="button"
@@ -2083,6 +2007,16 @@ export default function EditorPage() {
                 <section className="flex min-w-0 flex-1 flex-col">
                     <RoughCut
                         ref={playerRef}
+                        monitor={monitor}
+                        onMonitorChange={setMonitor}
+                        monitorHidden={monitorHidden}
+                        onToggleMonitor={() => setMonitorHidden((hidden) => !hidden)}
+                        mediaPool={
+                            <MediaPool key={JSON.stringify([project?.id, poolRevision])} initialFolder={poolFolder} items={items} groups={mediaGroups} currentId={currentId} latestSet={latestSet}
+                                uploadingId={uploadingId} onSelect={setCurrentId} onPreview={() => setMonitor("source")}
+                                onImport={() => setManualOpen(true)} copyGroup={copyGroup} deleteGroup={deleteGroup}
+                                deleteItem={deleteItem} uploadFor={uploadFor} />
+                        }
                         mode={mode}
                         timelineHidden={mode === "color" && timelineHidden}
                         preventPageZoom={preventPageZoom}
@@ -2172,6 +2106,8 @@ export default function EditorPage() {
                             ) : rightTab === "attributes" ? (
                                 <AttributesInspector
                                     item={selectedClip ? detailItem : null}
+                                    frameRateError={probeError?.item === detailItem ? probeError.message : undefined}
+                                    onRetryProbe={() => setProbeRetry((value) => value + 1)}
                                     clip={selectedClip}
                                     project={{
                                         title: project?.title || t("editor.project.untitled"),

@@ -8,6 +8,8 @@ import { isAudioTrackId, type ClipTransform, type EditorTimeline, type ReviewIte
 
 type AttributesInspectorProps = {
     item: ReviewItem | null;
+    frameRateError?: string;
+    onRetryProbe: () => void;
     clip: TimelineClip | null;
     project: {
         title: string;
@@ -24,7 +26,7 @@ type AttributesInspectorProps = {
     onSequenceChange?: (patch: { aspectRatio?: AttributesInspectorProps["project"]["aspectRatio"]; resolution?: AttributesInspectorProps["project"]["resolution"] }) => void;
 };
 
-export function AttributesInspector({ item, clip, project, timeline, approval, onUpdateClip, onDetachAudio, onFpsChange, onSequenceChange }: AttributesInspectorProps) {
+export function AttributesInspector({ item, frameRateError, onRetryProbe, clip, project, timeline, approval, onUpdateClip, onDetachAudio, onFpsChange, onSequenceChange }: AttributesInspectorProps) {
     const { t } = useTranslation();
     const Icon = clip && isAudioTrackId(clip.track) ? Music2 : item?.importKind === "image" ? Image : item ? Film : Clapperboard;
 
@@ -101,7 +103,19 @@ export function AttributesInspector({ item, clip, project, timeline, approval, o
                 <InspectorRow label={t("editor.attributes.version")} value={item.version ? `v${item.version}` : "—"} />
                 <InspectorRow label={t("editor.attributes.type")} value={item.kind === "placeholder" ? "—" : item.importKind === "video" ? t("editor.video") : item.importKind === "audio" ? t("editor.audio") : t("editor.image")} />
                 <InspectorRow label={t("editor.attributes.size")} value={item.size ? formatBytes(item.size) : "—"} />
-                {item.importKind === "video" ? <InspectorRow label={t("editor.inspector.frameRate")} value={item.sourceFps ? `${item.sourceFps.toFixed(item.sourceFps % 1 ? 3 : 0)} fps` : "—"} /> : null}
+                {item.importKind === "video" && (
+                    item.sourceFps ? (
+                        <InspectorRow label={t("editor.inspector.frameRate")} value={`${item.sourceFps.toFixed(item.sourceFps % 1 ? 3 : 0)} fps`} />
+                    ) : frameRateError ? (
+                        <div className="editor-inspector-row">
+                            <span className="shrink-0">{t("editor.inspector.frameRate")}</span>
+                            <span className="min-w-0 text-right break-words">
+                                {frameRateError}
+                                <button type="button" className="ml-1 text-amber-600 hover:underline dark:text-amber-400" onClick={onRetryProbe}>{t("common.retry")}</button>
+                            </span>
+                        </div>
+                    ) : <InspectorRow label={t("editor.inspector.frameRate")} value={t("editor.loading")} muted />
+                )}
                 <InspectorRow label={t("editor.attributes.source")} value={item.sourcePath && !item.taskId ? t("editor.attributes.sourceXml") : item.storageKey ? t("editor.attributes.sourceUpload") : t("editor.attributes.sourceCgtw")} />
             </InspectorSection>
 

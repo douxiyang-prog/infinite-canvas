@@ -17,6 +17,10 @@ assertInside(managerRoot, resourcesRoot);
 await fs.rm(resourcesRoot, { recursive: true, force: true });
 await fs.mkdir(agentStage, { recursive: true });
 await fs.mkdir(packStage, { recursive: true });
+// Codex must be able to start MCP without launching the Electron GUI.
+if (process.platform === "win32") {
+    await fs.copyFile(process.execPath, path.join(resourcesRoot, "node.exe"));
+}
 
 run("npm", ["run", "build"], agentRoot);
 const packed = run("npm", ["pack", "--pack-destination", packStage, "--json"], agentRoot, true);

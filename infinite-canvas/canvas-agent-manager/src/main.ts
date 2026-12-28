@@ -10,7 +10,7 @@ import { app, BrowserWindow, clipboard, ipcMain, Menu, nativeImage, shell, Tray 
 type AgentRuntime = "canvas" | "codex" | "dsh" | "ark";
 type AgentStatus = "stopped" | "starting" | "running" | "stopping" | "error";
 type AgentChild = ChildProcessByStdio<null, Readable, Readable>;
-type CodexProvider = "deepseek" | "best100" | "openai";
+type CodexProvider = "local" | "deepseek" | "best100" | "openai";
 
 type ManagerSettings = {
     port: number;
@@ -203,7 +203,7 @@ async function applyWindowsSystemProxy(settings: ManagerSettings) {
 }
 
 function validCodexProvider(value: unknown): value is CodexProvider {
-    return value === "deepseek" || value === "best100" || value === "openai";
+    return value === "local" || value === "deepseek" || value === "best100" || value === "openai";
 }
 
 function tomlString(value: string) {
@@ -257,9 +257,8 @@ async function ensureCodexMcpConfig() {
     } catch {}
     const section = [
         "[mcp_servers.infinite-canvas]",
-        `command = ${tomlString(process.execPath)}`,
-        `args = [${tomlString(agentEntry())}, "mcp"]`,
-        'env = { ELECTRON_RUN_AS_NODE = "1" }',
+        `command = ${tomlString(agentNode())}`,
+        `args = [${tomlString(entry)}, "mcp"]`,
         "startup_timeout_sec = 30",
         "",
     ].join("\n");
@@ -274,6 +273,11 @@ async function ensureCodexMcpConfig() {
 }
 
 async function writeCodexConfig(settings: ManagerSettings, apiKey: string) {
+    if (settings.codexProvider === "local") {
+        const login = await localCodexLogin();
+        if (!login.ok) throw new Error(login.message);
+        return;
+    }
     const file = codexConfigFile();
     let text = "";
     try {
@@ -361,14 +365,11 @@ function normalizeSettings(value: unknown): ManagerSettings {
     if (!validProxyPort(proxyPort)) throw new Error("代理端口必须在 1 到 65535 之间");
     if (!validCodexProvider(input.codexProvider)) throw new Error("Codex Provider 无效");
     const codexBaseUrl = String(input.codexBaseUrl || "").trim();
-    try {
-        const parsed = new URL(codexBaseUrl);
-        if (!["http:", "https:"].includes(parsed.protocol)) throw new Error();
-    } catch {
-        throw new Error("Codex Base URL 必须使用 http 或 https");
-    }
     const codexModel = String(input.codexModel || "").trim();
-    if (!codexModel) throw new Error("请填写 Codex 模型");
+    if (input.codexProvider !== "local") {
+        if (!URL.canParse(codexBaseUrl) || !["http:", "https:"].includes(new URL(codexBaseUrl).protocol)) throw new Error("Codex Base URL 必须使用 http 或 https");
+        if (!codexModel) throw new Error("请填写 Codex 模型");
+    }
     return {
         port,
         runtime: input.runtime,
@@ -465,6 +466,11 @@ function attachOutput(child: AgentChild) {
     }
 }
 
+function agentNode() {
+    if (app.isPackaged && process.platform === "win32") return path.join(process.resourcesPath, "node.exe");
+    return process.env.npm_node_execpath || "node";
+}
+
 function agentEntry() {
     if (app.isPackaged) {
         return path.join(process.resourcesPath, "agent", "node_modules", "@basketikun", "canvas-agent", "dist", "index.js");
@@ -478,6 +484,11 @@ function agentWorkingDirectory() {
 
 function agentEnvironment(settings: ManagerSettings) {
     const env = { ...process.env };
+    if (settings.runtime === "codex" && settings.codexProvider === "local") {
+        env.CANVAS_CODEX_LOCAL = "1";
+        delete env.OPENAI_API_KEY;
+        delete env.CODEX_API_KEY;
+    } else delete env.CANVAS_CODEX_LOCAL;
     for (const key of PROXY_ENV_KEYS) delete env[key];
     if (!settings.proxyEnabled) return env;
     const proxyUrl = `http://${settings.proxyHost}:${settings.proxyPort}`;
@@ -500,10 +511,27 @@ function dshAvailable() {
 }
 
 /** Codex 和 DSH 一样属于完整版可选组件。 */
-function codexAvailable() {
+function codexCli() {
     const root = agentWorkingDirectory();
     return [path.join(root, "node_modules"), path.resolve(root, "..", "..")]
-        .some((dir) => fs.existsSync(path.join(dir, "@openai", "codex", "package.json")));
+        .map((dir) => path.join(dir, "@openai", "codex", "bin", "codex.js"))
+        .find((file) => fs.existsSync(file));
+}
+
+function codexAvailable() {
+    return Boolean(codexCli());
+}
+
+async function localCodexLogin() {
+    const cli = codexCli();
+    if (!cli) return { ok: false, message: "未找到 Codex 组件，请重新安装酷鲸 AI。" };
+    try {
+        const { stdout, stderr } = await execFileAsync(agentNode(), [cli, "login", "status"], { windowsHide: true });
+        if (/logged in (?:using|with) chatgpt/i.test(stdout + stderr)) return { ok: true, message: "已登录 ChatGPT · 沿用本机 Codex 模型" };
+    } catch (error) {
+        if ((error as { code?: number }).code !== 1) return { ok: false, message: "无法检查登录状态，请运行 codex login status 排查。" };
+    }
+    return { ok: false, message: "未检测到 ChatGPT 登录。请在本机运行 codex login，使用 ChatGPT 登录后刷新。" };
 }
 
 function startAgent() {
@@ -531,6 +559,10 @@ async function startAgentOnce() {
         return snapshot();
     }
     try {
+        if (settings.runtime === "codex" && settings.codexProvider === "local") {
+            const login = await localCodexLogin();
+            if (!login.ok) throw new Error(login.message);
+        }
         await releaseExistingAgent(settings.port, config.token);
     } catch (error) {
         status = "error";
@@ -840,6 +872,7 @@ async function openInternalCanvas() {
 
 function registerIpc() {
     ipcMain.handle("manager:get-state", () => snapshot());
+    ipcMain.handle("manager:codex-login", () => localCodexLogin());
     ipcMain.handle("manager:start", async () => startAgent());
     ipcMain.handle("manager:stop", async () => stopAgent());
     ipcMain.handle("manager:restart", async () => restartAgent());
@@ -884,11 +917,14 @@ function registerIpc() {
     });
 }
 
-const lock = app.requestSingleInstanceLock();
+// A cached MCP command from an older install must never activate the GUI.
+const lock = !process.argv.includes("mcp") && app.requestSingleInstanceLock();
 if (!lock) {
     app.quit();
 } else {
-    app.on("second-instance", showWindow);
+    app.on("second-instance", (_event, argv) => {
+        if (!argv.includes("--hidden") && !argv.includes("mcp")) showWindow();
+    });
     app.whenReady().then(async () => {
         registerIpc();
         try {

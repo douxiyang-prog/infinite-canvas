@@ -53,6 +53,7 @@ async function readLocalCodexChannel() {
 /** 启动仅监听本机的 Canvas Agent HTTP 服务。 */
 export function startHttpServer() {
     const config = loadConfig(true);
+    const localChatGPT = process.env.CANVAS_CODEX_LOCAL === "1";
     const runtimeOverride = process.env.CANVAS_AGENT_RUNTIME?.trim().toLowerCase();
     let agentRuntime = runtimeOverride === "codex"
         ? "codex"
@@ -174,7 +175,7 @@ export function startHttpServer() {
         next();
     });
     app.get("/health", (_req, res) => res.json(session.health()));
-    app.get("/config", async (_req, res) => res.json({ ok: true, protocolVersion: AGENT_PROTOCOL_VERSION, url: config.url, hasToken: true, runtime: agentRuntime, localCodexChannel: agentRuntime === "codex" ? await readLocalCodexChannel() : null }));
+    app.get("/config", async (_req, res) => res.json({ ok: true, protocolVersion: AGENT_PROTOCOL_VERSION, url: config.url, hasToken: true, runtime: agentRuntime, localChatGPT, localCodexChannel: agentRuntime === "codex" && !localChatGPT ? await readLocalCodexChannel() : null }));
     app.use((req, res, next) => {
         if (validToken(req, requestUrl(req, config), config.token)) return next();
         res.status(401).json({ ok: false, error: "invalid token" });
@@ -439,6 +440,7 @@ export function startHttpServer() {
     }));
     app.get("/agent/canvas-channel", (_req, res) => res.json({ ok: true, channel: publicChannelConfig() }));
     app.post("/agent/canvas-channel", codexMutation(async (req, res) => {
+        if (localChatGPT) return res.status(409).json({ ok: false, error: "本地 Codex 正在使用 ChatGPT 账号，请在管理器中切换认证方式。" });
         const channel = setCanvasChannelConfig({
             channelId: String(req.body?.channelId || ""),
             channelName: String(req.body?.channelName || ""),

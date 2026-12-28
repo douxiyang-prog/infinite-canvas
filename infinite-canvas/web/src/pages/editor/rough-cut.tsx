@@ -1,14 +1,14 @@
-import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode, type DragEvent as ReactDragEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { App, Button, InputNumber, Modal, Select } from "antd";
-import { Download, Eye, EyeOff, Lock, MoveHorizontal, Plus, Redo2, Scissors, Trash2, Undo2, ZoomIn, ZoomOut } from "lucide-react";
+import { Download, Eye, EyeOff, Lock, MoveHorizontal, PanelLeftClose, PanelLeftOpen, Plus, Redo2, Scissors, Trash2, Undo2, ZoomIn, ZoomOut } from "lucide-react";
 import { nanoid } from "nanoid";
 
 import { cn } from "@/lib/utils";
-import { mediaCrossOrigin, probeMediaAudio } from "@/services/api/media-cache";
+import { mediaCrossOrigin } from "@/services/api/media-cache";
 import { useThemeStore } from "@/stores/use-theme-store";
 
-import { formatFrameTimecode, formatTimecode, readMediaDuration } from "./utils";
+import { formatFrameTimecode, formatTimecode, probeVideoMetadata, readMediaDuration } from "./utils";
 import { clipPreviewVolume, clipSourceFrameAt, clipVideoOpacity } from "./clip-playback";
 import { availableAudioTrack, detachClipLink, linkedAudioClip, linkedClipIds } from "./linked-clips";
 import { audioTrackIds } from "./audio-tracks";
@@ -30,7 +30,7 @@ import { isAudioTrackId, type CaptionBlock, type CaptionStyle, type ReviewItem, 
 const videoTrackOrder = ["V1", "V2", "V3"] as const;
 const isAudioTrack = isAudioTrackId;
 const silentMeter: MeterLevel = { db: -60, peak: -60, clipped: false };
-const audioProbeCache = new Map<string, { hasAudio: boolean; channels: number; sampleRate: number; sourceFps: number }>();
+
 
 async function probeBrowserVideoAudio(url?: string) {
     if (!url) return false;
@@ -66,17 +66,10 @@ async function probeBrowserVideoAudio(url?: string) {
 
 async function probeVideoAudio(item: ReviewItem) {
     if (item.hasAudio !== undefined) return item.hasAudio;
-    const key = item.sourcePath || item.url || item.id;
-    const cached = audioProbeCache.get(key);
-    if (cached) return cached.hasAudio;
     try {
-        const result = await probeMediaAudio({ source: item.sourcePath, url: item.url });
-        audioProbeCache.set(key, result);
-        return result.hasAudio;
+        return (await probeVideoMetadata(item)).hasAudio;
     } catch {
-        const hasAudio = await probeBrowserVideoAudio(item.url);
-        audioProbeCache.set(key, { hasAudio, channels: 0, sampleRate: 0, sourceFps: 0 });
-        return hasAudio;
+        return probeBrowserVideoAudio(item.url);
     }
 }
 
@@ -121,6 +114,11 @@ export type RoughCutHandle = {
 };
 
 type RoughCutProps = {
+    monitor: "pool" | "source";
+    onMonitorChange: (value: "pool" | "source") => void;
+    monitorHidden: boolean;
+    onToggleMonitor: () => void;
+    mediaPool: ReactNode;
     items: ReviewItem[];
     selectedItemId: string;
     active: boolean;
@@ -146,7 +144,7 @@ type RoughCutProps = {
 };
 
 export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function RoughCut(
-    { items, selectedItemId, active, mode = "rough", timelineHidden = false, preventPageZoom = true, onTogglePreventPageZoom, fps = 25, timelineSpec, aspectRatio = "16:9", trackLabels, onSelectItem, onActiveItemChange, onClipsChange, onRequestReplace, onSelectClip, onExportXml, captions = [], captionStyle, onCaptionChange, onSelectCaption, onAddCaption },
+    { monitor, onMonitorChange, monitorHidden, onToggleMonitor, mediaPool, items, selectedItemId, active, mode = "rough", timelineHidden = false, preventPageZoom = true, onTogglePreventPageZoom, fps = 25, timelineSpec, aspectRatio = "16:9", trackLabels, onSelectItem, onActiveItemChange, onClipsChange, onRequestReplace, onSelectClip, onExportXml, captions = [], captionStyle, onCaptionChange, onSelectCaption, onAddCaption },
     ref,
 ) {
     const { message } = App.useApp();
@@ -1548,6 +1546,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                     setPrimaryClipId(clipsRef.current[0]?.id ?? "");
                 }
             } else if (event.key === "Escape") {
+                if (editable && !monitorHidden && monitor === "source") return onMonitorChange("pool");
                 clearSelection();
             } else if (event.key === "ArrowLeft") {
                 event.preventDefault();
@@ -1559,7 +1558,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         };
         window.addEventListener("keydown", onKey);
         return () => window.removeEventListener("keydown", onKey);
-    }, [active, playing, selectedClipIds, selectedClip, selectedTrack, clips, mode, activeClip, items, itemById, editable, onSelectItem, historyVersion, inFrame, outFrame]);
+    }, [monitor, monitorHidden, onMonitorChange, active, playing, selectedClipIds, selectedClip, selectedTrack, clips, mode, activeClip, items, itemById, editable, onSelectItem, historyVersion, inFrame, outFrame]);
 
     const secondWidth = pxPerFrame * fps;
     const desiredLabelWidth = 86;
@@ -1575,11 +1574,17 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
     return (
         <div className="editor-stage flex min-h-0 flex-1 select-none flex-col">
             <div className="flex min-h-0 flex-1">
-                {mode === "rough" ? (
-                    <>
-                        <div className="flex min-w-0 flex-1 flex-col">
-                            <div className="editor-monitor-header flex h-8 shrink-0 items-center gap-2 border-b px-3 text-[11px]">
-                                <span className="rounded border border-stone-300 px-1.5 text-stone-600 dark:border-stone-700 dark:text-stone-300">{t("editor.rough.source")}</span>
+                {editable && (
+                    <div className={cn("min-w-0 flex-1 flex-col border-r border-stone-500/25", monitorHidden ? "hidden" : "flex")}>
+                        <div className="editor-monitor-header flex h-8 shrink-0 items-center gap-2 overflow-x-auto border-b px-2 text-[11px]">
+                            {(["pool", "source"] as const).map((view) => (
+                                <button key={view} type="button" aria-pressed={monitor === view}
+                                    className={cn("h-full shrink-0 border-b-2 px-1", monitor === view ? "border-amber-500 font-medium" : "border-transparent opacity-65 hover:opacity-100")}
+                                    onClick={() => onMonitorChange(view)}>
+                                    {view === "pool" ? t("editor.tabs.media") : t("editor.pool.source")}
+                                </button>
+                            ))}
+                            {monitor === "source" && <>
                                 <span className="min-w-0 flex-1 truncate text-stone-800 dark:text-stone-200">
                                     {sourceItem ? (sourceItem.kind === "placeholder" ? `${t("editor.rough.notUploaded")} · ${sourceItem.shot}` : sourceItem.title) : t("editor.noVersion")}
                                 </span>
@@ -1608,12 +1613,18 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                                         {t("editor.rough.addToTrack")}
                                     </Button>
                                 </div>
-                            </div>
+                            </>}
+                            <button type="button" className="ml-auto shrink-0 p-1" title={t("editor.pool.hide")} onClick={onToggleMonitor}><PanelLeftClose className="size-4" /></button>
+                        </div>
+                        <div className="min-h-0 flex-1" hidden={monitor !== "pool"}>{mediaPool}</div>
+                        {!monitorHidden && monitor === "source" && (
                             <div className="editor-monitor relative min-h-0 flex-1">
                                 {sourceItem?.kind === "file" && sourceItem.importKind === "video" && sourceItem.url ? (
                                     <video key={sourceItem.id} src={sourceItem.url} controls className="h-full w-full bg-black object-contain" />
                                 ) : sourceItem?.kind === "file" && sourceItem.importKind === "image" && sourceItem.url ? (
                                     <img src={sourceItem.url} alt={sourceItem.title} className="h-full w-full bg-black object-contain" />
+                                ) : sourceItem?.importKind === "audio" && sourceItem.url ? (
+                                    <div className="grid h-full place-items-center"><audio src={sourceItem.url} controls className="max-w-full" /></div>
                                 ) : sourceItem?.kind === "placeholder" ? (
                                     <div className="flex h-full flex-col items-center justify-center gap-1 text-sm text-stone-500">
                                         <span>{t("editor.rough.notUploaded")}</span>
@@ -1623,12 +1634,12 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                                     <div className="flex h-full items-center justify-center text-sm text-stone-600">{t("editor.rough.selectInMedia")}</div>
                                 )}
                             </div>
-                        </div>
-                        <div className="w-px shrink-0 bg-stone-800" />
-                    </>
-                ) : null}
+                        )}
+                    </div>
+                )}
                 <div className="flex min-w-0 flex-1 flex-col">
                     <div className="editor-monitor-header flex h-8 shrink-0 items-center gap-2 border-b px-3 text-[11px]">
+                        {editable && monitorHidden && <button type="button" className="flex shrink-0 items-center gap-1" title={t("editor.pool.show")} onClick={onToggleMonitor}><PanelLeftOpen className="size-4" />{t("editor.tabs.media")}</button>}
                         <span className="rounded border border-amber-700 bg-amber-950/40 px-1.5 text-amber-300">{mode === "review" ? t("editor.rough.review") : t("editor.rough.program")}</span>
                         <span className="min-w-0 flex-1 truncate text-stone-800 dark:text-stone-200">
                             {activeItem ? (activeItem.kind === "placeholder" ? `${t("editor.rough.notUploaded")} · ${activeItem.shot}` : activeItem.title) : t("editor.rough.timelineEmpty")}

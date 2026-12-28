@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from "electron";
 
 contextBridge.exposeInMainWorld("manager", {
     getState: () => ipcRenderer.invoke("manager:get-state"),
+    codexLogin: () => ipcRenderer.invoke("manager:codex-login"),
     start: () => ipcRenderer.invoke("manager:start"),
     stop: () => ipcRenderer.invoke("manager:stop"),
     restart: () => ipcRenderer.invoke("manager:restart"),

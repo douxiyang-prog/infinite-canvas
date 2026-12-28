@@ -32,7 +32,7 @@ type EditorSession = {
     currentId: string;
     filters: EditorFilters;
     keyword: string;
-    leftTab: "media" | "cgtw" | "local";
+    leftTab: "cgtw" | "local";
     clips: TimelineClip[];
     captions: CaptionBlock[];
     captionStyle: CaptionStyle | null;

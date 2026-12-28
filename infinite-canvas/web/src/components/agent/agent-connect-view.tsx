@@ -15,7 +15,7 @@ const LOCAL_CODEX_CHANNEL_ID = "local-codex";
 
 type DshConfig = { provider: string; model: string; hasApiKey: boolean; available?: boolean; runtime: "dsh" | "ark" | "canvas" };
 type LocalCodexChannel = { id: string; provider: string; name: string; model: string; baseUrl: string; hasApiKey: boolean };
-type AgentRuntimeInfo = { protocolVersion?: number; runtime: "codex" | "dsh" | "ark" | "canvas"; localCodexChannel?: LocalCodexChannel | null };
+type AgentRuntimeInfo = { protocolVersion?: number; runtime: "codex" | "dsh" | "ark" | "canvas"; localChatGPT?: boolean; localCodexChannel?: LocalCodexChannel | null };
 type CanvasAgentChannel = { channelId?: string; channelName?: string; baseUrl?: string; model?: string; hasApiKey?: boolean };
 
 function absoluteChannelBaseUrl(value: string) {
@@ -69,7 +69,7 @@ export function AgentConnectView({
         () => channels.filter((channel) => channel.baseUrl.trim() && channel.apiKey.trim() && channel.models.some((model) => model.capability === "text") && (!codexRuntime || channel.apiFormat === "openai")),
         [channels, codexRuntime],
     );
-    const canvasChannelRuntime = codexRuntime || dshConfig?.runtime === "canvas";
+    const canvasChannelRuntime = !agentRuntime?.localChatGPT && (codexRuntime || dshConfig?.runtime === "canvas");
     const selectedCanvasChannel = selectedLocalCodex ? null : canvasChannels.find((channel) => channel.id === canvasChannelId) || null;
     const selectedCanvasChannelBaseUrl = selectedCanvasChannel ? absoluteChannelBaseUrl(selectedCanvasChannel.baseUrl) : "";
     const runtimeOptions = [
@@ -503,14 +503,14 @@ export function AgentConnectView({
                             <div>
                                 <div className="text-sm font-medium leading-5">{t("agent.connect.dshCodex")}</div>
                                 <div className="mt-1 text-xs leading-5" style={{ color: theme.node.muted }}>
-                                    {t("agent.connect.dshCodexText")}
+                                    {t(agentRuntime?.localChatGPT ? "agent.connect.localChatGPT" : "agent.connect.dshCodexText")}
                                 </div>
                             </div>
                             <span className="shrink-0 text-[11px]" style={{ color: "#16a34a" }}>
                                 {t("agent.connect.dshCodexActive")}
                             </span>
                         </div>
-                        {canvasChannelPicker}
+                        {!agentRuntime?.localChatGPT && canvasChannelPicker}
                     </div>
                 ) : null}
                 <div className="rounded-lg border p-3" style={{ borderColor: theme.node.stroke }}>

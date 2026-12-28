@@ -7,6 +7,7 @@ import {
 import {
   detectLogoMime,
   getBranding,
+  isLoginBackground,
   getLogo,
   MAX_LOGO_BYTES,
   updateCompanyName,
@@ -621,10 +622,7 @@ async function handleApi(request: Request, url: URL) {
   ) {
     await requireAdmin(request);
     const body = await readJson(request);
-    if (
-      body.loginBackground !== "original" &&
-      body.loginBackground !== "nebula"
-    )
+    if (!isLoginBackground(body.loginBackground))
       throw new HttpError(400, "登录页背景选项不正确");
     return json(await updateLoginBackground(body.loginBackground));
   }

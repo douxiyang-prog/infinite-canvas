@@ -9,6 +9,10 @@ const elements = {
   runtime: document.querySelector("#runtime"),
   canvasUrl: document.querySelector("#canvas-url"),
   codexProvider: document.querySelector("#codex-provider"),
+  codexLocal: document.querySelector("#codex-local"),
+  codexApi: document.querySelector("#codex-api"),
+  codexLogin: document.querySelector("#codex-login"),
+  refreshLogin: document.querySelector("#refresh-login"),
   codexBaseUrl: document.querySelector("#codex-base-url"),
   codexModel: document.querySelector("#codex-model"),
   codexApiKey: document.querySelector("#codex-api-key"),
@@ -79,6 +83,7 @@ function render(state) {
   elements.runtime.value = state.settings.runtime;
   elements.canvasUrl.value = state.settings.canvasUrl;
   elements.codexProvider.value = state.settings.codexProvider;
+  updateCodexFields();
   elements.codexBaseUrl.value = state.settings.codexBaseUrl;
   elements.codexModel.value = state.settings.codexModel;
   elements.codexApiKey.value = "";
@@ -134,7 +139,31 @@ const codexProviderPresets = {
   openai: { baseUrl: "https://api.openai.com/v1", model: "gpt-6-astra" },
 };
 
+async function refreshLogin() {
+  elements.refreshLogin.disabled = true;
+  elements.codexLogin.textContent = "正在检查登录状态…";
+  try {
+    const login = await window.manager.codexLogin();
+    elements.codexLogin.textContent = login.message;
+    elements.codexLogin.style.color = login.ok ? "#4ade80" : "#fbbf24";
+  } catch {
+    elements.codexLogin.textContent = "无法检查登录状态，请重新刷新。";
+  } finally {
+    elements.refreshLogin.disabled = false;
+  }
+}
+
+function updateCodexFields() {
+  const local = elements.codexProvider.value === "local";
+  elements.codexApi.hidden = local;
+  if (local && elements.codexLocal.hidden && !elements.refreshLogin.disabled) void refreshLogin();
+  elements.codexLocal.hidden = !local;
+}
+
+elements.refreshLogin.addEventListener("click", refreshLogin);
 elements.codexProvider.addEventListener("change", () => {
+  elements.codexApiKey.value = "";
+  updateCodexFields();
   const preset = codexProviderPresets[elements.codexProvider.value];
   if (!preset) return;
   elements.codexBaseUrl.value = preset.baseUrl;
