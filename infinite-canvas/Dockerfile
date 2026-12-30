@@ -9,7 +9,9 @@ RUN printf '[install]\nregistry = "%s"\n' "$BUN_REGISTRY" > bunfig.toml \
 COPY VERSION /app/VERSION
 COPY CHANGELOG.md /app/CHANGELOG.md
 COPY web ./
-RUN bun run build
+# Manual update archives carry the installer once, in the prebuilt web output.
+RUN if [ -f dist/downloads/canvas-agent-latest.exe ]; then mkdir -p public/downloads && cp dist/downloads/canvas-agent-latest.exe public/downloads/; fi \
+    && bun run build
 
 # 运行镜像：只启动静态前端，AI 请求由浏览器前台直连用户自己的接口。
 FROM nginx:1.27-alpine

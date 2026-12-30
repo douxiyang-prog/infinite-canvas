@@ -69,7 +69,7 @@ function transcode(input: string, output: string) {
         child.stderr.on("data", (chunk) => {
             tail = (tail + chunk).slice(-1000);
         });
-        child.once("error", () => reject(new CgtwError(422, "未找到 ffmpeg，无法生成预览。请安装 CGTW 客户端，或设置环境变量 CANVAS_FFMPEG")));
+        child.once("error", () => reject(new CgtwError(422, "无法启动 FFmpeg，请在酷鲸 AI 管理器的「视频插件」中检查并安装 FFmpeg")));
         child.once("close", (code) => {
             if (code !== 0) {
                 fs.rmSync(partial, { force: true });

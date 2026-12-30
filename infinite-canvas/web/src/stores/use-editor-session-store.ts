@@ -38,6 +38,7 @@ type EditorSession = {
     captionStyle: CaptionStyle | null;
     playhead: number;
     fps: number;
+    resolution: import("@/pages/editor/sequence-format").SequenceResolution;
     hiddenTracks: string[];
     mutedTracks: string[];
     soloTracks: string[];
@@ -75,6 +76,7 @@ const emptySession: EditorSession = {
     captionStyle: null,
     playhead: 0,
     fps: 25,
+    resolution: "1920x1080",
     hiddenTracks: [],
     mutedTracks: [],
     soloTracks: [],

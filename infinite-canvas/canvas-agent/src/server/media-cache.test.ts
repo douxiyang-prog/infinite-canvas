@@ -163,6 +163,32 @@ test("detects the source color matrix the way the browser does", () => {
 
 const ffmpeg = findFfmpeg();
 
+test("portrait reframe selects the original left, center and right pixels", { skip: spawnSync(ffmpeg, ["-version"]).status !== 0 }, () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "canvas-reframe-"));
+    try {
+        const run = (args: string[]) => {
+            const result = spawnSync(ffmpeg, args, { windowsHide: true });
+            assert.equal(result.status, 0, String(result.stderr).slice(-800));
+            return result.stdout;
+        };
+        const source = path.join(dir, "source.mp4");
+        const out = path.join(dir, "out.mp4");
+        run(["-f", "lavfi", "-i", "color=green:s=480x270:d=0.2", "-vf", "drawbox=x=0:y=0:w=160:h=270:c=red:t=fill,drawbox=x=320:y=0:w=160:h=270:c=blue:t=fill", source]);
+        for (const fit of ["cover", "contain", "free"] as const) {
+            for (const x of fit === "cover" ? [-1, 0, 1] : [0]) {
+                run(exportArgs([source], [{ type: "video", sourceIn: 0, timelineStart: 0, duration: 0.16, transform: { fit, x, scale: fit === "free" ? 2 : 1 } }], 144, 256, 25, 0.16, out));
+                const rgb = run(["-v", "error", "-i", out, "-vf", "format=rgb24", "-frames:v", "1", "-f", "rawvideo", "-"]);
+                const index = (128 * 144 + 72) * 3;
+                const center = [...rgb.subarray(index, index + 3)];
+                assert.equal(center.indexOf(Math.max(...center)), x + 1);
+                assert.equal(rgb[0] + rgb[1] + rgb[2] < 20, fit !== "cover");
+            }
+        }
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
 test("runs the generated graph in real ffmpeg with intensity, fade, opacity and untagged HD input", { skip: spawnSync(ffmpeg, ["-version"]).status !== 0 }, () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "canvas-grade-"));
     try {

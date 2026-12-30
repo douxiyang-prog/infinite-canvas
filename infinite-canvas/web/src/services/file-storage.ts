@@ -1,6 +1,6 @@
 import { nanoid } from "nanoid";
 
-import { canvasFileUrl, fetchCanvasFileBlob, uploadCanvasFile, type FileArea } from "@/services/api/files";
+import { canvasFileUrl, fetchCanvasFileBlob, uploadCanvasFile, type FileArea, type UploadTracking } from "@/services/api/files";
 import { withLocalProxy } from "@/stores/use-config-store";
 
 export type UploadedFile = { url: string; storageKey: string; bytes: number; mimeType: string; width?: number; height?: number; durationMs?: number };
@@ -9,6 +9,7 @@ type MediaUploadOptions = {
     area?: FileArea;
     projectId?: string;
     teamProjectId?: string;
+    tracking?: UploadTracking;
 };
 
 function mediaKind(prefix: string, blob: Blob) {
@@ -21,10 +22,9 @@ function mediaKind(prefix: string, blob: Blob) {
 export async function uploadMediaFile(input: string | Blob, prefix = "file", options: MediaUploadOptions = {}): Promise<UploadedFile> {
     const blob = typeof input === "string" ? await (await fetch(withLocalProxy(input))).blob() : input;
     const storageKey = `${prefix}:${nanoid()}`;
-    const url = URL.createObjectURL(blob);
-    const meta: { width?: number; height?: number; durationMs?: number } =
-        blob.type.startsWith("video/") ? await readVideoMeta(url) : blob.type.startsWith("audio/") ? await readAudioMeta(url) : {};
+    const meta = await readMediaMeta(blob, options.tracking?.signal);
     const uploaded = await uploadCanvasFile(blob, {
+        tracking: options.tracking,
         area: options.area || "input",
         projectId: options.projectId,
         teamProjectId: options.teamProjectId,
@@ -34,7 +34,6 @@ export async function uploadMediaFile(input: string | Blob, prefix = "file", opt
         height: meta.height,
         durationMs: meta.durationMs,
     });
-    URL.revokeObjectURL(url);
     return {
         url: canvasFileUrl(storageKey),
         storageKey,
@@ -89,22 +88,23 @@ export function collectMediaStorageKeys(value: unknown, keys = new Set<string>()
     return keys;
 }
 
-function readVideoMeta(url: string) {
-    return new Promise<{ width: number; height: number; durationMs?: number }>((resolve) => {
-        const video = document.createElement("video");
-        const done = () => resolve({ width: video.videoWidth || 1280, height: video.videoHeight || 720, durationMs: Number.isFinite(video.duration) ? Math.round(video.duration * 1000) : undefined });
-        video.onloadedmetadata = done;
-        video.onerror = done;
-        video.src = url;
-    });
-}
-
-function readAudioMeta(url: string) {
-    return new Promise<{ durationMs?: number }>((resolve) => {
-        const audio = document.createElement("audio");
-        const done = () => resolve({ durationMs: Number.isFinite(audio.duration) ? Math.round(audio.duration * 1000) : undefined });
-        audio.onloadedmetadata = done;
-        audio.onerror = done;
-        audio.src = url;
+async function readMediaMeta(blob: Blob, signal?: AbortSignal): Promise<{ width?: number; height?: number; durationMs?: number }> {
+    signal?.throwIfAborted();
+    if (!/^(video|audio)\//.test(blob.type)) return {};
+    const media = document.createElement(blob.type.startsWith("video/") ? "video" : "audio");
+    const url = URL.createObjectURL(blob);
+    return new Promise<{ width?: number; height?: number; durationMs?: number }>((resolve, reject) => {
+        const done = () => {
+            signal?.removeEventListener("abort", done);
+            media.onloadedmetadata = media.onerror = null;
+            URL.revokeObjectURL(url);
+            if (signal?.aborted) return reject(signal.reason);
+            const size = media instanceof HTMLVideoElement ? { width: media.videoWidth || 1280, height: media.videoHeight || 720 } : {};
+            resolve({ ...size, durationMs: Number.isFinite(media.duration) ? Math.round(media.duration * 1000) : undefined });
+        };
+        signal?.addEventListener("abort", done, { once: true });
+        media.preload = "metadata";
+        media.onloadedmetadata = media.onerror = done;
+        media.src = url;
     });
 }

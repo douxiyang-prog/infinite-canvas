@@ -2,6 +2,10 @@ import { contextBridge, ipcRenderer } from "electron";
 
 contextBridge.exposeInMainWorld("manager", {
     getState: () => ipcRenderer.invoke("manager:get-state"),
+    video: (action: "check" | "install" | "offline") => ipcRenderer.invoke("manager:video", action),
+    onVideoProgress: (callback: (text: string) => void) => {
+        ipcRenderer.on("manager:video-progress", (_event, text: string) => callback(text));
+    },
     codexLogin: () => ipcRenderer.invoke("manager:codex-login"),
     start: () => ipcRenderer.invoke("manager:start"),
     stop: () => ipcRenderer.invoke("manager:stop"),

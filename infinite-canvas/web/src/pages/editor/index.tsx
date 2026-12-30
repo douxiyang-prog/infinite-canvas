@@ -30,6 +30,7 @@ import { buildFcpXml, parseFcpXml } from "./fcp-xml";
 import { openXmlFile, saveXmlFile } from "./fcp-io";
 import { chooseProjectDirectory, decodeProjectFile, encodeProjectFile, openProjectFile, PROJECT_FILE_EXTENSION, saveProjectFile, saveProjectToDirectory, type ProjectDirectoryHandle, type ProjectFileHandle } from "./project-file";
 import { ExportVideoDialog } from "./export-video-dialog";
+import { ratioFor, sequenceResolution, type SequenceResolution } from "./sequence-format";
 import { ManualImportDialog } from "./manual-import-dialog";
 import { ProjectFileDialog } from "./project-file-dialog";
 import { ShotVersions, VersionPickerDialog, type ShotVersion } from "./shot-versions";
@@ -101,8 +102,8 @@ export default function EditorPage() {
     const [approvals, setApprovals] = useState<Record<string, "pending" | "approved">>({});
     const [project, setProject] = useState<ProjectMeta | null>(null);
     const [editorFps, setEditorFps] = useState(EDITOR_FPS);
-    const [aspectRatio, setAspectRatio] = useState<"16:9" | "9:16" | "1:1">("16:9");
-    const [outputResolution, setOutputResolution] = useState<"3840x2160" | "2160x3840" | "1920x1080" | "1280x720" | "1080x1080">("1920x1080");
+    const [outputResolution, setOutputResolution] = useState<SequenceResolution>(() => sequenceResolution(undefined, useEditorSessionStore.getState().resolution));
+    const aspectRatio = ratioFor(outputResolution);
     const [saveState, setSaveState] = useState<"idle" | "saved" | "unsaved" | "error">("idle");
     const [timelineRevision, setTimelineRevision] = useState(0);
     const [timelines, setTimelines] = useState<EditorTimeline[]>([]);
@@ -113,6 +114,7 @@ export default function EditorPage() {
     const [projectNameValue, setProjectNameValue] = useState("");
     const [fileDialogOpen, setFileDialogOpen] = useState(false);
     const [exportOpen, setExportOpen] = useState(false);
+    const [reframing, setReframing] = useState(false);
     const [projectFileName, setProjectFileName] = useState("");
     const [projectDirectoryName, setProjectDirectoryName] = useState("");
     const [projectDirectoryPath, setProjectDirectoryPath] = useState("");
@@ -158,8 +160,12 @@ export default function EditorPage() {
         setDb(active.db);
     }, [db, projects.data, setDb]);
 
+    const previousDb = useRef(db);
     useEffect(() => {
-        if (restoringRef.current) return;
+        const previous = previousDb.current;
+        previousDb.current = db;
+        // The first CGTW response can arrive after local files or the canvas inbox.
+        if (!previous || previous === db || restoringRef.current) return;
         setItems([]);
         setCurrentId("");
         setTimelineSpec(null);
@@ -291,16 +297,20 @@ export default function EditorPage() {
             });
         });
 
-    const ensureProject = (eps: string) => {
-        const existing = projectRef.current;
-        const next: ProjectMeta = existing ? { ...existing, projectDb: db, projectCode: projectCode || existing.projectCode, eps } : { id: nanoid(), title: t("editor.project.untitled"), projectDb: db, projectCode: projectCode || db, eps, version: 0 };
-        projectRef.current = next;
-        setProject(next);
+    const ensureTimeline = () => {
         if (!timelines.length) {
             const timeline: EditorTimeline = { id: nanoid(), name: t("editor.local.timeline", { n: 1 }), clips: [], playhead: 0 };
             setTimelines([timeline]);
             setActiveTimelineId(timeline.id);
         }
+    };
+
+    const ensureProject = (eps: string) => {
+        const existing = projectRef.current;
+        const next: ProjectMeta = existing ? { ...existing, projectDb: db, projectCode: projectCode || existing.projectCode, eps } : { id: nanoid(), title: t("editor.project.untitled"), projectDb: db, projectCode: projectCode || db, eps, version: 0 };
+        projectRef.current = next;
+        setProject(next);
+        ensureTimeline();
     };
 
     const ensureLocalProject = () => {
@@ -572,10 +582,18 @@ export default function EditorPage() {
     };
 
     const importManual = (input: { source: "manual" | "local"; eps: string; items: ReviewItem[]; folderName?: string }) => {
-        if (!db || !input.items.length) return;
-        ensureProject(input.eps);
+        if (!input.items.length) return;
+        const local = input.source === "local";
+        if (local) {
+            ensureLocalProject();
+            ensureTimeline();
+        } else {
+            if (!db) return;
+            ensureProject(input.eps);
+        }
         const groupId = nanoid();
-        let name = input.folderName || `${projectCode || db}_${input.eps}_${batchStamp()}`;
+        const prefix = local ? t("editor.manual.sourceLocal") : `${projectCode || db}_${input.eps}`;
+        let name = input.folderName || `${prefix}_${batchStamp()}`;
         if (mediaGroups.some((group) => group.name === name)) name = `${name}_${String(Date.now()).slice(-3)}`;
         const existing = new Set(items.map((item) => item.id));
         const tagged = input.items.map((item) => {
@@ -587,8 +605,8 @@ export default function EditorPage() {
             id: groupId,
             name,
             source: input.source,
-            projectDb: db,
-            projectCode: projectCode || db,
+            projectDb: local ? "" : db,
+            projectCode: local ? "" : projectCode || db,
             eps: input.eps,
             createdAt: new Date().toISOString(),
             itemIds: tagged.map((item) => item.id),
@@ -629,10 +647,15 @@ export default function EditorPage() {
 
     const uploadFor = async (item: ReviewItem, file: File) => {
         setUploadingId(item.id);
+        const key = `editor-upload-${item.id}`;
         try {
             const isVideo = file.type.startsWith("video/");
             const isAudio = file.type.startsWith("audio/");
-            const uploaded = await uploadMediaFile(file, isVideo ? "video" : isAudio ? "audio" : "image");
+            const uploaded = await uploadMediaFile(file, isVideo ? "video" : isAudio ? "audio" : "image", {
+                tracking: {
+                    onProgress: (percent) => message.loading({ key, duration: 0, content: `${file.name} · ${percent === 100 ? t("editor.manual.saving") : `${percent}%`}` }),
+                },
+            });
             setItems((previous) =>
                 previous.map((entry) =>
                     entry.id === item.id
@@ -653,6 +676,7 @@ export default function EditorPage() {
         } catch (error) {
             message.error(error instanceof Error ? error.message : t("editor.messages.uploadFailed"));
         } finally {
+            message.destroy(key);
             setUploadingId("");
         }
     };
@@ -892,8 +916,7 @@ export default function EditorPage() {
         hydratingRef.current = true;
         restoringRef.current = true;
         setEditorFps(value.fps > 0 ? value.fps : EDITOR_FPS);
-        setAspectRatio(value.aspectRatio || "16:9");
-        setOutputResolution(value.resolution || "1920x1080");
+        setOutputResolution(sequenceResolution(value.aspectRatio, value.resolution));
         const meta: ProjectMeta = {
             id: value.id || nanoid(),
             title: value.title || t("editor.project.untitled"),
@@ -1152,6 +1175,7 @@ export default function EditorPage() {
             timelineSpec: timelineSpec ?? restoredSpecRef.current,
             fileName: projectFileName,
             fps: editorFps,
+            resolution: outputResolution,
         });
     }, [project, items, mediaGroups, timelines, activeTimelineId, notes, captions, captionStyle, approvals, mode, currentId, filters, keyword, leftTab, saveState, timelineSpec, projectFileName, sessionSyncTick, editorFps, aspectRatio, outputResolution]);
 
@@ -1182,6 +1206,7 @@ export default function EditorPage() {
         const incoming = editorInbox;
         useEditorSessionStore.getState().setSession({ inbox: [] });
         ensureLocalProject();
+        ensureTimeline();
         const groupId = nanoid();
         let name = `画布提交_${batchStamp()}`;
         if (mediaGroups.some((group) => group.name === name)) name = `${name}_${String(Date.now()).slice(-3)}`;
@@ -1342,7 +1367,7 @@ export default function EditorPage() {
             return;
         }
         const timelineName = timelines.find((timeline) => timeline.id === activeTimelineId)?.name || t("editor.project.untitled");
-        const xml = buildFcpXml({ name: timelineName, clips, items, fps: editorFps });
+        const xml = buildFcpXml({ name: timelineName, clips, items, fps: editorFps, resolution: outputResolution });
         try {
             const saved = await saveXmlFile(xml, `${timelineName.replace(/[\\/:*?"<>|]/g, "_")}.xml`);
             if (!saved) return;
@@ -1631,7 +1656,7 @@ export default function EditorPage() {
                         {t(timelineHidden ? "editor.showTimeline" : "editor.hideTimeline")}
                     </button>
                 ) : null}
-                <button type="button" className="editor-header-button editor-header-button-primary" disabled={!project} onClick={() => setExportOpen(true)}>
+                <button type="button" className="editor-header-button editor-header-button-primary" disabled={!project || reframing} title={reframing ? t("editor.inspector.reframeHint") : undefined} onClick={() => setExportOpen(true)}>
                     <Download className="size-3.5" /> {t("editor.exportVideo.button")}
                 </button>
                 <button type="button" className="editor-header-button" disabled={!current} onClick={() => setSubmitOpen(true)}>
@@ -2007,6 +2032,7 @@ export default function EditorPage() {
                 <section className="flex min-w-0 flex-1 flex-col">
                     <RoughCut
                         ref={playerRef}
+                        onReframingChange={setReframing}
                         monitor={monitor}
                         onMonitorChange={setMonitor}
                         monitorHidden={monitorHidden}
@@ -2125,11 +2151,7 @@ export default function EditorPage() {
                                         setSaveState("unsaved");
                                     }}
                                     onSequenceChange={(patch) => {
-                                        if (patch.aspectRatio) {
-                                            setAspectRatio(patch.aspectRatio);
-                                            setOutputResolution(patch.aspectRatio === "9:16" ? "2160x3840" : patch.aspectRatio === "1:1" ? "1080x1080" : outputResolution === "2160x3840" || outputResolution === "1080x1080" ? "3840x2160" : outputResolution);
-                                        }
-                                        if (patch.resolution) setOutputResolution(patch.resolution);
+                                        setOutputResolution(sequenceResolution(patch.aspectRatio ?? aspectRatio, patch.resolution ?? outputResolution));
                                         setSaveState("unsaved");
                                     }}
                                     onUpdateClip={(patch) => {

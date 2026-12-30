@@ -27,7 +27,39 @@ function fileNameFor(blob: Blob, storageKey: string, mimeType: string) {
     return `${storageKey.replace(/[^A-Za-z0-9_-]/g, "-")}.${extension}`;
 }
 
-export async function uploadCanvasFile(input: Blob, options: { area?: FileArea; kind?: string; storageKey?: string; projectId?: string; teamProjectId?: string; width?: number; height?: number; durationMs?: number } = {}) {
+export type UploadTracking = { onProgress: (percent: number) => void; signal?: AbortSignal };
+
+function uploadWithProgress(form: FormData, { onProgress, signal }: UploadTracking) {
+    return new Promise<StoredServerFile>((resolve, reject) => {
+        signal?.throwIfAborted();
+        const xhr = new XMLHttpRequest();
+        xhr.open("POST", "/api/files");
+        xhr.responseType = "json";
+        const abort = () => xhr.abort();
+        signal?.addEventListener("abort", abort, { once: true });
+        xhr.onloadend = () => signal?.removeEventListener("abort", abort);
+        xhr.upload.onprogress = ({ loaded, total, lengthComputable }) => {
+            if (lengthComputable && total) onProgress(Math.floor((loaded / total) * 100));
+        };
+        xhr.upload.onload = () => onProgress(100);
+        xhr.onabort = () => reject(new DOMException("Aborted", "AbortError"));
+        xhr.onerror = () => reject(new Error(i18n.t("common.uploadNetworkError")));
+        xhr.onload = () => {
+            const { status, response } = xhr;
+            if (status >= 200 && status < 300) {
+                if (!response?.storageKey || (form.has("storageKey") && response.storageKey !== form.get("storageKey")) || !response.bytes) return reject(new Error(i18n.t("common.uploadInvalidResponse")));
+                return resolve(response);
+            }
+            const reason = typeof response?.error === "string" ? response.error : "";
+            const hint = status === 413 ? i18n.t("common.uploadTooLarge") : status === 401 ? i18n.t("common.uploadLogin") : status === 403 ? i18n.t("common.uploadDenied") : [408, 502, 503, 504].includes(status) ? i18n.t("common.uploadGateway") : "";
+            reject(new Error([i18n.t("common.fileUploadFailed", { status }), reason || hint].filter(Boolean).join(" · ")));
+        };
+        onProgress(0);
+        xhr.send(form);
+    });
+}
+
+export async function uploadCanvasFile(input: Blob, options: { area?: FileArea; kind?: string; storageKey?: string; projectId?: string; teamProjectId?: string; width?: number; height?: number; durationMs?: number; tracking?: UploadTracking } = {}) {
     const form = new FormData();
     const mimeType = input.type || "application/octet-stream";
     const storageKey = options.storageKey || `${options.kind || "file"}:crypto-random-placeholder`;
@@ -41,6 +73,7 @@ export async function uploadCanvasFile(input: Blob, options: { area?: FileArea; 
     if (options.height) form.set("height", String(options.height));
     if (options.durationMs) form.set("durationMs", String(options.durationMs));
 
+    if (options.tracking) return uploadWithProgress(form, options.tracking);
     const response = await fetch("/api/files", {
         method: "POST",
         credentials: "same-origin",

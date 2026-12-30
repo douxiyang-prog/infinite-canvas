@@ -13,8 +13,7 @@ import { defaultConfig, useConfigStore } from "@/stores/use-config-store";
 import { useCanvasEffectiveConfig, useCanvasImagePreferenceStore } from "@/stores/canvas/use-canvas-image-preference-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { ensureImagePreview, imageToDataUrl, uploadImage } from "@/services/image-storage";
-import { canvasFileUrl } from "@/services/api/files";
-import { convertVideoToMov, mediaCacheUrl } from "@/services/api/media-cache";
+import { prepareEditorVideo } from "./editor-video";
 import { uploadMediaFile, type UploadedFile } from "@/services/file-storage";
 import { nanoid } from "nanoid";
 import { dataUrlToFile, getDataUrlByteSize, readImageMeta } from "@/lib/image-utils";
@@ -899,54 +898,36 @@ function InfiniteCanvasPage() {
                 });
             });
         } else if (node.type === CanvasNodeType.Video && (metadata?.content || metadata?.storageKey)) {
-            const source = metadata.storageKey ? canvasFileUrl(metadata.storageKey) : metadata.content;
-            if (!source) return;
             const loadingKey = `canvas-to-editor-${node.id}`;
-            message.loading({ content: t("canvas.convertingToMov"), key: loadingKey, duration: 0 });
             try {
-                const sourceResponse = await fetch(source);
-                if (!sourceResponse.ok) throw new Error(t("canvas.convertToMovFailed"));
-                const converted = await convertVideoToMov(await sourceResponse.blob(), `${baseTitle}.mp4`);
-                const proxyUrl = mediaCacheUrl(converted.proxyKey);
-                const movUrl = mediaCacheUrl(converted.key);
-                let storageKey: string | undefined;
-                let proxyStorageKey: string | undefined;
-                let bytes = converted.bytes;
-                let backupFailed = false;
-                const safeName = baseTitle.replace(/[\/:*?"<>|]/g, "_");
-                try {
-                    const response = await fetch(movUrl);
-                    if (!response.ok) throw new Error(t("canvas.convertBackupFailed"));
-                    const uploaded = await uploadMediaFile(new File([await response.blob()], `${safeName}.mov`, { type: "video/quicktime" }), "video");
-                    storageKey = uploaded.storageKey;
-                    bytes = uploaded.bytes || bytes;
-                } catch {
-                    backupFailed = true;
-                }
-                try {
-                    const response = await fetch(proxyUrl);
-                    if (!response.ok) throw new Error(t("canvas.convertBackupFailed"));
-                    const uploaded = await uploadMediaFile(new File([await response.blob()], `${safeName}.mp4`, { type: "video/mp4" }), "video");
-                    proxyStorageKey = uploaded.storageKey;
-                } catch {
-                    backupFailed = true;
-                }
-                if (backupFailed) message.warning(t("canvas.convertBackupFailed"));
-                entries.push({
-                    id: `canvas|${node.id}|video|${submittedAt}`,
-                    title: baseTitle,
-                    name: `${baseTitle}.mov`,
-                    kind: "video",
-                    url: proxyUrl,
-                    storageKey,
-                    proxyStorageKey,
-                    mimeType: "video/mp4",
-                    bytes,
-                    submittedAt,
-                    sourceNodeId: node.id,
-                });
+                const entry = await prepareEditorVideo(
+                    {
+                        id: `canvas|${node.id}|video|${submittedAt}`,
+                        title: baseTitle,
+                        name: /\.(mp4|mov|m4v|webm|mkv|avi)$/i.test(baseTitle) ? baseTitle : `${baseTitle}.${extension(metadata.mimeType, "video")}`,
+                        kind: "video",
+                        url: metadata.content,
+                        storageKey: metadata.storageKey,
+                        submittedAt,
+                        sourceNodeId: node.id,
+                    },
+                    (content) => message.loading({ content, key: loadingKey, duration: 0 }),
+                    async (error) => {
+                        message.destroy(loadingKey);
+                        return await modal.confirm({
+                            title: t("canvas.videoSubmitFailed"),
+                            content: <><p>{error}</p>{t("canvas.originalHint")}</>,
+                            okText: t("canvas.useOriginal"),
+                            cancelText: t("common.cancel"),
+                            autoFocusButton: "cancel",
+                        });
+                    },
+                    (content) => message.warning({ content, duration: 10 }),
+                );
+                if (!entry) return;
+                entries.push(entry);
             } catch (error) {
-                message.error({ content: error instanceof Error ? error.message : t("canvas.convertToMovFailed"), key: loadingKey });
+                message.error({ content: error instanceof Error ? error.message : t("canvas.convertToMovFailed"), duration: 10 });
                 return;
             } finally {
                 message.destroy(loadingKey);

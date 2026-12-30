@@ -175,7 +175,7 @@ export function startHttpServer() {
         next();
     });
     app.get("/health", (_req, res) => res.json(session.health()));
-    app.get("/config", async (_req, res) => res.json({ ok: true, protocolVersion: AGENT_PROTOCOL_VERSION, url: config.url, hasToken: true, runtime: agentRuntime, localChatGPT, localCodexChannel: agentRuntime === "codex" && !localChatGPT ? await readLocalCodexChannel() : null }));
+    app.get("/config", async (_req, res) => res.json({ ok: true, protocolVersion: AGENT_PROTOCOL_VERSION, videoReframe: true, url: config.url, hasToken: true, runtime: agentRuntime, localChatGPT, localCodexChannel: agentRuntime === "codex" && !localChatGPT ? await readLocalCodexChannel() : null }));
     app.use((req, res, next) => {
         if (validToken(req, requestUrl(req, config), config.token)) return next();
         res.status(401).json({ ok: false, error: "invalid token" });

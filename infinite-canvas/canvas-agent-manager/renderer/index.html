@@ -52,6 +52,24 @@
         </div>
       </section>
 
+      <section class="card video-card">
+        <div class="card-title">
+          <div>
+            <span class="label">视频插件</span>
+            <h2>FFmpeg <span id="video-status" class="proxy-status disabled">检测中</span></h2>
+          </div>
+          <button id="video-check" class="text-button">重新检测</button>
+        </div>
+        <p id="video-detail" class="field-hint" role="status">正在检查视频转码支持…</p>
+        <div id="video-options" hidden>
+          <p class="field-hint">可独立安装，无需 CGTW。安装后优先使用插件。在线下载约 119 MB（gyan.dev），离线请选择 ffmpeg-9.1-essentials_build.zip。</p>
+          <div class="proxy-actions">
+            <button id="video-install" class="button primary">一键安装</button>
+            <button id="video-offline" class="button">离线安装</button>
+          </div>
+        </div>
+      </section>
+
       <section class="card proxy-card">
         <div class="card-title">
           <div>

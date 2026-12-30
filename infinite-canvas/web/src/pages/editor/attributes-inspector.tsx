@@ -3,6 +3,8 @@ import { InputNumber, Select, Slider } from "antd";
 import { Clapperboard, Film, Image, Music2, RotateCcw } from "lucide-react";
 
 import { cn } from "@/lib/utils";
+import { resolutionOptions, type SequenceRatio, type SequenceResolution } from "./sequence-format";
+import { centered } from "./reframe";
 import { EDITOR_FPS, formatBytes, formatTimecode } from "./utils";
 import { isAudioTrackId, type ClipTransform, type EditorTimeline, type ReviewItem, type TimelineClip, type TimelineTrack } from "./types";
 
@@ -15,8 +17,8 @@ type AttributesInspectorProps = {
         title: string;
         fps: number;
         tracks: TimelineTrack[];
-        aspectRatio: "16:9" | "9:16" | "1:1";
-        resolution: "3840x2160" | "2160x3840" | "1920x1080" | "1280x720" | "1080x1080";
+        aspectRatio: SequenceRatio;
+        resolution: SequenceResolution;
     };
     timeline?: EditorTimeline | null;
     approval: "pending" | "approved";
@@ -57,7 +59,7 @@ export function AttributesInspector({ item, frameRateError, onRetryProbe, clip, 
                     </div>
                     <div className="editor-inspector-row items-center">
                         <span>{t("editor.exportVideo.resolution")}</span>
-                        <Select size="small" className="w-32" value={project.resolution} options={[{ value: "3840x2160", label: "4K UHD" }, { value: "2160x3840", label: "4K 竖屏" }, { value: "1920x1080", label: "1080p" }, { value: "1080x1080", label: "1080 方形" }, { value: "1280x720", label: "720p" }]} onChange={(resolution) => onSequenceChange?.({ resolution })} />
+                        <Select size="small" className="w-32" value={project.resolution} options={resolutionOptions(project.aspectRatio)} onChange={(resolution) => onSequenceChange?.({ resolution })} />
                     </div>
                 </InspectorSection>
                 <div className="editor-inspector-tip">{t("editor.inspector.sequenceTip")}</div>
@@ -66,7 +68,9 @@ export function AttributesInspector({ item, frameRateError, onRetryProbe, clip, 
     }
 
     if (!item) return <div className="editor-inspector-tip">{t("editor.inspector.missingClip")}</div>;
-    const transform: ClipTransform = clip.transform || { scale: 1, x: 0, y: 0, opacity: 1 };
+    const transform: ClipTransform = clip.transform || centered;
+    const fill = transform.fit === "cover";
+    const setFit = (fit: ClipTransform["fit"]) => onUpdateClip?.({ transform: { ...centered, fit, opacity: transform.opacity } });
 
     return (
         <div className="editor-inspector-content">
@@ -90,10 +94,18 @@ export function AttributesInspector({ item, frameRateError, onRetryProbe, clip, 
             </InspectorSection>
 
             {!isAudioTrackId(clip.track) ? (
-                <InspectorSection title={t("editor.inspector.transform")} reset={t("editor.inspector.resetTransform")} onReset={() => onUpdateClip?.({ transform: { scale: 1, x: 0, y: 0, opacity: 1 } })}>
-                    <InspectorNumber label={t("editor.inspector.scale")} value={transform.scale * 100} min={10} max={400} step={1} suffix="%" onChange={(value) => onUpdateClip?.({ transform: { ...transform, scale: value / 100 } })} />
-                    <InspectorNumber label={t("editor.inspector.horizontalOffset")} value={transform.x * 100} min={-200} max={200} step={1} suffix="%" onChange={(value) => onUpdateClip?.({ transform: { ...transform, x: value / 100 } })} />
-                    <InspectorNumber label={t("editor.inspector.verticalOffset")} value={transform.y * 100} min={-200} max={200} step={1} suffix="%" onChange={(value) => onUpdateClip?.({ transform: { ...transform, y: value / 100 } })} />
+                <InspectorSection title={t("editor.inspector.reframe")} reset={t("editor.inspector.resetTransform")} onReset={() => onUpdateClip?.({ transform: centered })}>
+                    <Select className="w-full" size="small" value={transform.fit} placeholder={t("editor.inspector.legacyFit")} onChange={setFit}
+                        options={["cover", "contain", "free"].map((value) => ({ value, label: t(`editor.inspector.fit_${value}`) }))} />
+                    {transform.fit !== "contain" && <>
+                        {fill && <div className="grid grid-cols-3 gap-1 py-2">
+                            {([-1, 0, 1] as const).map((x) => <button type="button" key={x} className="rounded border px-1 py-1 text-xs hover:text-amber-500" onClick={() => onUpdateClip?.({ transform: { ...transform, x, y: x === 0 ? 0 : transform.y } })}>{t(`editor.inspector.align_${x + 1}`)}</button>)}
+                        </div>}
+                        <InspectorNumber label={t("editor.inspector.scale")} value={transform.scale * 100} min={fill ? 100 : 10} max={400} step={1} suffix="%" onChange={(value) => onUpdateClip?.({ transform: { ...transform, scale: value / 100 } })} />
+                        <InspectorNumber label={t(fill ? "editor.inspector.cropX" : "editor.inspector.horizontalOffset")} value={transform.x * 100} min={fill ? -100 : -200} max={fill ? 100 : 200} step={1} suffix="%" onChange={(value) => onUpdateClip?.({ transform: { ...transform, x: value / 100 } })} />
+                        <InspectorNumber label={t(fill ? "editor.inspector.cropY" : "editor.inspector.verticalOffset")} value={transform.y * 100} min={fill ? -100 : -200} max={fill ? 100 : 200} step={1} suffix="%" onChange={(value) => onUpdateClip?.({ transform: { ...transform, y: value / 100 } })} />
+                        <div className="editor-inspector-tip">{t("editor.inspector.reframeHint")}</div>
+                    </>}
                     <InspectorNumber label={t("editor.inspector.opacity")} value={transform.opacity * 100} min={0} max={100} step={1} suffix="%" onChange={(value) => onUpdateClip?.({ transform: { ...transform, opacity: value / 100 } })} />
                 </InspectorSection>
             ) : null}

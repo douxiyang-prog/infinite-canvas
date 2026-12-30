@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { App, Button, Checkbox, Input, Modal, Progress, Segmented, Select, Spin } from "antd";
 import { ChevronDown, ChevronRight, Upload } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -35,7 +35,7 @@ export function ManualImportDialog({
 }) {
     const { message } = App.useApp();
     const { t } = useTranslation();
-    const [source, setSource] = useState<"cgtw" | "local">("cgtw");
+    const [source, setSource] = useState<"cgtw" | "local">("local");
     const [eps, setEps] = useState(defaultEps);
     const [shots, setShots] = useState<ShotEntry[]>([]);
     const [loadingShots, setLoadingShots] = useState(false);
@@ -44,24 +44,30 @@ export function ManualImportDialog({
     const [shotFiles, setShotFiles] = useState<Record<string, { loading: boolean; files: ShotFile[] }>>({});
     const [selected, setSelected] = useState<Set<string>>(() => new Set());
     const [localFiles, setLocalFiles] = useState<File[]>([]);
-    const [busy, setBusy] = useState(false);
-    const [progress, setProgress] = useState({ done: 0, total: 0 });
+    const [progress, setProgress] = useState<{ index: number; percent: number } | null>(null);
+    const [failure, setFailure] = useState("");
+    const upload = useRef<AbortController | null>(null);
+    const busy = progress !== null;
+    const canUseCgtw = Boolean(db && episodes.length);
+    useEffect(() => () => upload.current?.abort(), []);
 
     useEffect(() => {
         if (!open) return;
-        setSource("cgtw");
+        setSource(canUseCgtw ? "cgtw" : "local");
         setEps(defaultEps);
         setQuery("");
         setExpandedShots(new Set());
         setShotFiles({});
         setSelected(new Set());
         setLocalFiles([]);
-        setProgress({ done: 0, total: 0 });
+        setFailure("");
     }, [open]);
 
     useEffect(() => {
-        if (!open || !eps) {
+        if (!open || source !== "cgtw" || !canUseCgtw || !eps) {
             setShots([]);
+            setLoadingShots(false);
+            setSelected(new Set());
             return;
         }
         let cancelled = false;
@@ -81,7 +87,7 @@ export function ManualImportDialog({
         return () => {
             cancelled = true;
         };
-    }, [open, db, eps]);
+    }, [open, db, eps, source, canUseCgtw]);
 
     const filteredShots = useMemo(() => {
         const keyword = query.trim().toLowerCase();
@@ -179,42 +185,49 @@ export function ManualImportDialog({
     };
 
     const importLocal = async () => {
-        if (!eps || !localFiles.length) return;
-        setBusy(true);
-        setProgress({ done: 0, total: localFiles.length });
+        if (upload.current || !localFiles.length) return;
+        const controller = new AbortController();
+        upload.current = controller;
+        setFailure("");
+        const items: ReviewItem[] = [];
         try {
-            const items: ReviewItem[] = [];
             for (const [index, file] of localFiles.entries()) {
+                setProgress({ index, percent: -1 });
                 const isVideo = file.type.startsWith("video/");
                 const isAudio = file.type.startsWith("audio/");
-                const uploaded = await uploadMediaFile(file, isVideo ? "video" : isAudio ? "audio" : "image");
+                const kind = isVideo ? "video" : isAudio ? "audio" : "image";
+                const uploaded = await uploadMediaFile(file, kind, {
+                    tracking: { signal: controller.signal, onProgress: (percent) => setProgress({ index, percent }) },
+                });
                 const shot = file.name.replace(/\.[^.]+$/, "");
                 items.push({
                     id: `local|${uploaded.storageKey}`,
                     kind: "file",
-                    db,
-                    eps,
+                    db: "",
+                    eps: "",
                     shot,
                     taskId: "",
                     pipeline: "",
                     name: file.name,
                     version: null,
-                    importKind: isVideo ? "video" : isAudio ? "audio" : "image",
+                    importKind: kind,
                     title: `${shot} · ${file.name}`,
                     url: uploaded.url,
                     storageKey: uploaded.storageKey,
                     size: uploaded.bytes,
                     mtime: new Date().toISOString(),
                 });
-                setProgress({ done: index + 1, total: localFiles.length });
             }
-            onImport({ source: "local", eps, items });
-            onClose();
         } catch (error) {
-            message.error(error instanceof Error ? error.message : t("editor.manual.uploadFailed"));
+            const reason = controller.signal.aborted ? t("editor.manual.cancelled") : error instanceof Error ? error.message : String(error);
+            setFailure(t("editor.manual.uploadFailed", { message: `${localFiles[items.length].name} · ${reason}` }));
+            setLocalFiles(localFiles.slice(items.length));
         } finally {
-            setBusy(false);
+            upload.current = null;
+            setProgress(null);
         }
+        if (items.length) onImport({ source: "local", eps: "", items });
+        if (items.length === localFiles.length) onClose();
     };
 
     const renderShot = (entry: ShotEntry) => {
@@ -282,10 +295,8 @@ export function ManualImportDialog({
                 <div className="flex items-center justify-between gap-3">
                     <span className="text-xs text-stone-500">{source === "cgtw" ? t("editor.manual.selected", { n: selected.size }) : t("editor.manual.fileCount", { n: localFiles.length })}</span>
                     <div className="flex gap-2">
-                        <Button onClick={onClose} disabled={busy}>
-                            {t("editor.submit.cancel")}
-                        </Button>
-                        <Button type="primary" loading={busy} disabled={!eps || (source === "cgtw" ? !selected.size : !localFiles.length)} onClick={() => (source === "cgtw" ? importCgtw() : void importLocal())}>
+                        <Button onClick={() => (busy ? upload.current?.abort() : onClose())}>{busy ? t("editor.manual.stopUpload") : t("editor.submit.cancel")}</Button>
+                        <Button type="primary" loading={busy} disabled={source === "cgtw" ? !db || !eps || !selected.size : !localFiles.length} onClick={() => (source === "cgtw" ? importCgtw() : void importLocal())}>
                             {t("editor.manual.import")}
                         </Button>
                     </div>
@@ -295,26 +306,27 @@ export function ManualImportDialog({
             <div className="space-y-3">
                 <Segmented
                     value={source}
+                    disabled={busy}
                     options={[
-                        { value: "cgtw", label: t("editor.manual.sourceCgtw") },
+                        { value: "cgtw", label: t("editor.manual.sourceCgtw"), disabled: !canUseCgtw },
                         { value: "local", label: t("editor.manual.sourceLocal") },
                     ]}
                     onChange={(value) => setSource(value as "cgtw" | "local")}
                 />
-                <div className="flex items-center gap-2">
-                    <span className="shrink-0 text-xs text-stone-500">{t("editor.manual.episode")}</span>
-                    <Select
-                        className="min-w-44"
-                        value={eps || undefined}
-                        placeholder={t("editor.manual.episodePlaceholder")}
-                        showSearch
-                        optionFilterProp="label"
-                        options={episodes.map((value) => ({ value, label: value }))}
-                        onChange={(value) => setEps(value)}
-                    />
-                </div>
                 {source === "cgtw" ? (
                     <>
+                        <div className="flex items-center gap-2">
+                            <span className="shrink-0 text-xs text-stone-500">{t("editor.manual.episode")}</span>
+                            <Select
+                                className="min-w-44"
+                                value={eps || undefined}
+                                placeholder={t("editor.manual.episodePlaceholder")}
+                                showSearch
+                                optionFilterProp="label"
+                                options={episodes.map((value) => ({ value, label: value }))}
+                                onChange={(value) => setEps(value)}
+                            />
+                        </div>
                         <Input allowClear value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("editor.manual.searchShots")} />
                         <div className="h-[360px] overflow-auto rounded border border-stone-200 dark:border-stone-800">
                             {loadingShots ? (
@@ -337,11 +349,13 @@ export function ManualImportDialog({
                             {t("editor.manual.chooseFiles")}
                             <input
                                 type="file"
+                                disabled={busy}
                                 multiple
                                 accept="video/*,audio/*,image/*"
                                 className="hidden"
                                 onChange={(event) => {
-                                    setLocalFiles((previous) => [...previous, ...Array.from(event.target.files ?? [])]);
+                                    const files = Array.from(event.target.files ?? []);
+                                    setLocalFiles((previous) => [...previous, ...files]);
                                     event.target.value = "";
                                 }}
                             />
@@ -352,7 +366,15 @@ export function ManualImportDialog({
                                     <div key={`${file.name}|${index}`} className="flex items-center gap-2 border-b border-stone-100 px-2 py-1.5 text-[11px] last:border-0 dark:border-stone-800/60">
                                         <span className="min-w-0 flex-1 truncate">{file.name}</span>
                                         <span className="shrink-0 text-stone-400">{formatBytes(file.size)}</span>
-                                        <button type="button" className="shrink-0 rounded px-1 text-stone-400 hover:bg-black/5 dark:hover:bg-white/10" onClick={() => setLocalFiles((previous) => previous.filter((_, itemIndex) => itemIndex !== index))}>
+                                        <button
+                                            type="button"
+                                            disabled={busy}
+                                            className="shrink-0 rounded px-1 text-stone-400 hover:bg-black/5 dark:hover:bg-white/10"
+                                            onClick={() => {
+                                                setFailure("");
+                                                setLocalFiles((previous) => previous.filter((_, itemIndex) => itemIndex !== index));
+                                            }}
+                                        >
                                             ×
                                         </button>
                                     </div>
@@ -362,9 +384,21 @@ export function ManualImportDialog({
                             )}
                         </div>
                         <div className="text-[11px] text-stone-400">{t("editor.manual.localHint")}</div>
+                        {failure && (
+                            <div role="alert" className="break-all text-xs text-red-500">
+                                {failure}
+                            </div>
+                        )}
                     </div>
                 )}
-                {busy ? <Progress percent={Math.round((progress.done / Math.max(1, progress.total)) * 100)} size="small" /> : null}
+                {progress && (
+                    <div role="status" className="text-xs">
+                        <div className="truncate">
+                            {progress.index + 1}/{localFiles.length} · {progress.percent < 0 ? t("editor.manual.reading") : progress.percent === 100 ? t("editor.manual.saving") : t("editor.manual.uploading")} · {localFiles[progress.index]?.name}
+                        </div>
+                        <Progress percent={Math.max(0, progress.percent)} size="small" status="active" />
+                    </div>
+                )}
             </div>
         </Modal>
     );

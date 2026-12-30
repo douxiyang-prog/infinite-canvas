@@ -1,3 +1,4 @@
+import i18n from "@/i18n";
 import { useAgentStore } from "@/stores/use-agent-store";
 import type { WaveformData } from "@/pages/editor/waveform-render";
 import type { CaptionBlock, CaptionStyle, ClipColorGrade, ClipTransform } from "@/pages/editor/types";
@@ -25,8 +26,9 @@ export async function convertVideoToMov(file: Blob, name: string) {
             body: file,
         });
     } catch {
-        throw new Error("无法连接本机 Canvas Agent，请确认 Canvas Agent Manager 正在运行");
+        throw new Error(i18n.t("canvas.videoAgentOffline"));
     }
+    if (response.status === 401 || response.status === 403) throw new Error(`HTTP ${response.status} · ${i18n.t("canvas.videoAgentAuth")}`);
     const data = (await response.json().catch(() => null)) as { ok?: boolean; key?: string; proxyKey?: string; name?: string; bytes?: number; proxyBytes?: number; error?: string } | null;
     if (response.status === 404) throw new Error("当前 Canvas Agent 不支持视频转 MOV，请升级 Canvas Agent Manager");
     if (!response.ok || !data?.ok || !data.key || !data.proxyKey) throw new Error(data?.error || "视频转 MOV 失败");
@@ -93,6 +95,11 @@ export type TimelineExportCaptions = { blocks: CaptionBlock[]; style: CaptionSty
 
 export async function exportTimelineVideo(input: { clips: TimelineExportClip[]; captions?: TimelineExportCaptions; width: number; height: number; fps: number; duration: number; format: "mp4" | "mov"; name: string }) {
     const { base, token } = agentConnection();
+    if (input.clips.some((clip) => clip.transform?.fit)) {
+        const config = await fetch(new URL("../config", base + "/"), { headers: { "x-canvas-agent-token": token }, cache: "no-store" });
+        if (!config.ok) throw new Error(`Agent HTTP ${config.status}`);
+        if (!(await config.json()).videoReframe) throw new Error(i18n.t("editor.inspector.reframeUpdate"));
+    }
     let response: Response;
     try {
         response = await fetch(`${base}/export`, {

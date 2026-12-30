@@ -5,7 +5,8 @@ import { execFile, spawn, type ChildProcessByStdio } from "node:child_process";
 import { promisify } from "node:util";
 import type { Readable } from "node:stream";
 
-import { app, BrowserWindow, clipboard, ipcMain, Menu, nativeImage, shell, Tray } from "electron";
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, shell, Tray } from "electron";
+import { checkVideo, installVideo, videoTools } from "./video-plugin.js";
 
 type AgentRuntime = "canvas" | "codex" | "dsh" | "ark";
 type AgentStatus = "stopped" | "starting" | "running" | "stopping" | "error";
@@ -871,6 +872,29 @@ async function openInternalCanvas() {
 }
 
 function registerIpc() {
+    let installing = false;
+    ipcMain.handle("manager:video", async (event, action: unknown) => {
+        if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame) throw new Error("无效的插件请求");
+        if (installing) throw new Error("正在安装视频插件");
+        const tools = await videoTools(agentEntry());
+        if (action === "check") return checkVideo(tools);
+        if (action !== "offline" && action !== "install") throw new Error("未知操作");
+        if (installing) throw new Error("正在安装视频插件");
+        installing = true;
+        try {
+            let local: string | undefined;
+            if (action === "offline") {
+                const result = await dialog.showOpenDialog(mainWindow, { title: "选择 ffmpeg-9.1-essentials_build.zip", filters: [{ name: "FFmpeg ZIP", extensions: ["zip"] }], properties: ["openFile"] });
+                if (result.canceled) return checkVideo(tools);
+                local = result.filePaths[0];
+            }
+            return await installVideo(tools, (url) => net.fetch(String(url)), (text) => {
+                if (!event.sender.isDestroyed()) event.sender.send("manager:video-progress", text);
+            }, local);
+        } finally {
+            installing = false;
+        }
+    });
     ipcMain.handle("manager:get-state", () => snapshot());
     ipcMain.handle("manager:codex-login", () => localCodexLogin());
     ipcMain.handle("manager:start", async () => startAgent());

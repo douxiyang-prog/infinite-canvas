@@ -56,7 +56,7 @@ function convertToMov(input: string, output: string) {
         child.stderr.on("data", (chunk) => {
             tail = (tail + chunk).slice(-1500);
         });
-        child.once("error", () => reject(new Error("未找到 ffmpeg，无法转换视频。请安装 CGTW 客户端，或设置 CANVAS_FFMPEG")));
+        child.once("error", () => reject(new Error("无法启动 FFmpeg，请在酷鲸 AI 管理器的「视频插件」中检查并安装 FFmpeg")));
         child.once("close", (code) => {
             if (code === 0) resolve();
             else reject(new Error(`视频转换失败：${tail.trim().split("\n").slice(-3).join(" ") || `ffmpeg 退出码 ${code}`}`));
@@ -268,6 +268,7 @@ type ExportClip = {
         fade?: number;
     };
     transform?: {
+        fit?: "cover" | "contain" | "free";
         scale?: number;
         x?: number;
         y?: number;
@@ -370,7 +371,24 @@ export function exportArgs(files: string[], clips: ExportClip[], width: number, 
         const scale = Math.max(0.1, Math.min(4, transform.scale ?? 1));
         const opacity = Math.max(0, Math.min(1, transform.opacity ?? 1));
         let input = `[${index}:v]`;
-        const videoFilters = [`setpts=(PTS-STARTPTS)/${Math.max(0.25, Math.min(4, clip.speed || 1))}+${start}/TB`, `scale=${width}:${height}:force_original_aspect_ratio=increase`, `crop=${width}:${height}`, `scale=trunc(iw*${scale}/2)*2:trunc(ih*${scale}/2)*2`, "setsar=1"];
+        const videoFilters = [`setpts=(PTS-STARTPTS)/${Math.max(0.25, Math.min(4, clip.speed || 1))}+${start}/TB`];
+        const fit = transform.fit;
+        if (fit === "cover") {
+            // Pan is a fraction of the available crop travel, independent of output resolution.
+            const fraction = (value = 0) => (1 + Math.max(-1, Math.min(1, value))) / 2;
+            const zoom = Math.max(1, scale);
+            videoFilters.push(
+                `crop=w='max(1,round(min(iw,ih*${width}/${height}/sar)/${zoom}))':h='max(1,round(min(ih,iw*sar*${height}/${width})/${zoom}))':x='(iw-ow)*${fraction(transform.x)}':y='(ih-oh)*${fraction(transform.y)}':exact=1`,
+                `scale=${width}:${height}`,
+            );
+        } else if (fit === "contain" || fit === "free") {
+            const zoom = fit === "contain" ? 1 : scale;
+            videoFilters.push(`scale=w='max(2,round(min(${width},${height}*dar)*${zoom}/2)*2)':h='max(2,round(min(${height},${width}/dar)*${zoom}/2)*2)'`);
+        } else {
+            // Preserve pre-reframe projects that translate an already cropped image.
+            videoFilters.push(`scale=${width}:${height}:force_original_aspect_ratio=increase`, `crop=${width}:${height}`, `scale=trunc(iw*${scale}/2)*2:trunc(ih*${scale}/2)*2`);
+        }
+        videoFilters.push("setsar=1");
         // 透明度滤镜放在调色之后，避免调色时丢失 alpha。
         const alphaFilters: string[] = [];
         if (opacity < 1) alphaFilters.push(`colorchannelmixer=aa=${opacity}`);
@@ -449,8 +467,9 @@ export function exportArgs(files: string[], clips: ExportClip[], width: number, 
             videoFilters.push(`scale=out_color_matrix=${outputMatrix}`, "format=yuv444p");
         }
         filters.push(`${input}${videoFilters.join(",")}[v${index}]`);
-        const overlayX = `(main_w-overlay_w)/2+${width}*${Math.max(-2, Math.min(2, transform.x ?? 0))}`;
-        const overlayY = `(main_h-overlay_h)/2+${height}*${Math.max(-2, Math.min(2, transform.y ?? 0))}`;
+        const offset = (value = 0) => fit === "cover" || fit === "contain" ? 0 : Math.max(-2, Math.min(2, value));
+        const overlayX = `(main_w-overlay_w)/2+${width}*${offset(transform.x)}`;
+        const overlayY = `(main_h-overlay_h)/2+${height}*${offset(transform.y)}`;
         filters.push(`[${previous}][v${index}]overlay=x='${overlayX}':y='${overlayY}':eof_action=pass:enable='gte(t,${start})*lt(t,${end})'[o${index}]`);
         previous = `o${index}`;
     });

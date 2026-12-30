@@ -7,6 +7,18 @@ description: Implemented changes that still need manual verification
 
 The current release needs manual verification in these areas:
 
+- Reframe a landscape clip in a portrait sequence. Verify drag, zoom, double-click reset, Enter, Escape, undo, independent clip settings and project reload. Compare fill, fit and free framing in the preview and exported video. Older Agents should prompt for an update before exporting reframed clips.
+
+- Check landscape, portrait and square sequences after changing resolution, leaving the editor, reopening a project and exporting MP4, MOV or XML. A legacy 9:16 sequence saved with 1920 × 1080 should reopen at 1080 × 1920.
+
+- On Windows without CGTW or system FFmpeg, check the Manager video plugin card. Verify online and offline installation, invalid ZIP rejection, and MOV conversion without restarting the Agent. Check that an explicit CANVAS_FFMPEG setting remains preferred.
+
+- Submit a canvas video without CGTW. Verify MOV and MP4 backups, playback using the saved proxy, and a visible warning for a failed backup. When conversion fails, verify cancellation leaves the pool unchanged and explicit confirmation adds the stored original only once.
+
+- Import local images, audio and video with no CGTW login, project or episode. Verify progress, server confirmation, cancellation and retry after a partial batch failure. Check that a delayed first CGTW project does not clear canvas submissions or local media. Repeat on the external site and check any upload error and status code.
+
+- In the Agent connection panel, download the Windows x64 Lite installer before connecting. Check the saved filename and compare the SHA256 with the published build on both servers.
+
 - Open login scene 04 on desktop and mobile. Watch the foreground boulder move past the lower left and check the rotating clouds, ring motion and fixed lighting. Verify pause, tab switching, reduced motion, typing and the original 2D fallback with WebGL disabled.
 
 - Choose Codex → 本地 Codex（免 API Key） in the manager. Check login status, refresh after signing in, save without a key and restart. Confirm the local model is selected, saved web channels cannot replace the account, and existing Codex authentication settings stay unchanged. Switch back to each API provider and check its fields.

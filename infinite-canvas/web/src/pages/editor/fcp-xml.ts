@@ -1,5 +1,6 @@
 import { isAudioTrackId, type ReviewItem, type TimelineClip, type TimelineTrackId } from "./types";
 import { audioTrackIds } from "./audio-tracks";
+import type { SequenceResolution } from "./sequence-format";
 
 const escapeXml = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 
@@ -13,7 +14,8 @@ function rateTag(fps: number) {
     return `<rate><timebase>${fps}</timebase><ntsc>FALSE</ntsc></rate>`;
 }
 
-export function buildFcpXml({ name, clips, items, fps }: { name: string; clips: TimelineClip[]; items: ReviewItem[]; fps: number }) {
+export function buildFcpXml({ name, clips, items, fps, resolution }: { name: string; clips: TimelineClip[]; items: ReviewItem[]; fps: number; resolution: SequenceResolution }) {
+    const [width, height] = resolution.split("x");
     const itemById = new Map(items.map((item) => [item.id, item]));
     const fileIds = new Map<string, string>();
     let fileIndex = 0;
@@ -61,7 +63,7 @@ export function buildFcpXml({ name, clips, items, fps }: { name: string; clips: 
     ${rateTag(fps)}
     <media>
       <video>
-        <format><samplecharacteristics><width>1920</width><height>1080</height><anamorphic>FALSE</anamorphic><pixelaspectratio>square</pixelaspectratio><fielddominance>none</fielddominance>${rateTag(fps)}</samplecharacteristics></format>
+        <format><samplecharacteristics><width>${width}</width><height>${height}</height><anamorphic>FALSE</anamorphic><pixelaspectratio>square</pixelaspectratio><fielddominance>none</fielddominance>${rateTag(fps)}</samplecharacteristics></format>
         ${videoTracks.join("\n        ")}
       </video>
       ${clips.some((clip) => isAudioTrackId(clip.track)) ? `<audio><format><samplecharacteristics><depth>16</depth><samplerate>48000</samplerate></samplecharacteristics></format>${audioTracks.join("")}</audio>` : ""}

@@ -15,6 +15,8 @@ import { audioTrackIds } from "./audio-tracks";
 import { bakeGradeLut, hasColorGrade } from "./color-grade";
 import { ColorGradeInspector } from "./color-grade-inspector";
 import { LutPreview } from "./lut-preview";
+import { centered, frameLayout, panFrame } from "./reframe";
+import type { ClipTransform } from "./types";
 import { normalizeCaptionStyle } from "./captions";
 import { getCachedWaveform } from "./waveform-cache";
 import { meterLevelFromWaveform } from "./meter-level";
@@ -135,6 +137,7 @@ type RoughCutProps = {
     onClipsChange?: () => void;
     onRequestReplace?: (itemId: string) => void;
     onSelectClip?: (clip: TimelineClip | null) => void;
+    onReframingChange?: (active: boolean) => void;
     onExportXml?: () => void;
     captions?: CaptionBlock[];
     captionStyle?: CaptionStyle;
@@ -144,7 +147,7 @@ type RoughCutProps = {
 };
 
 export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function RoughCut(
-    { monitor, onMonitorChange, monitorHidden, onToggleMonitor, mediaPool, items, selectedItemId, active, mode = "rough", timelineHidden = false, preventPageZoom = true, onTogglePreventPageZoom, fps = 25, timelineSpec, aspectRatio = "16:9", trackLabels, onSelectItem, onActiveItemChange, onClipsChange, onRequestReplace, onSelectClip, onExportXml, captions = [], captionStyle, onCaptionChange, onSelectCaption, onAddCaption },
+    { monitor, onMonitorChange, monitorHidden, onToggleMonitor, mediaPool, items, selectedItemId, active, mode = "rough", timelineHidden = false, preventPageZoom = true, onTogglePreventPageZoom, fps = 25, timelineSpec, aspectRatio = "16:9", trackLabels, onSelectItem, onActiveItemChange, onClipsChange, onRequestReplace, onSelectClip, onReframingChange, onExportXml, captions = [], captionStyle, onCaptionChange, onSelectCaption, onAddCaption },
     ref,
 ) {
     const { message } = App.useApp();
@@ -334,9 +337,22 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
     const activeLut = useMemo(() => (hasColorGrade(activeGrade) ? bakeGradeLut(activeGrade) : null), [activeGrade]);
     const [lutStatus, setLutStatus] = useState<"idle" | "ready" | "failed">("idle");
     const graded = Boolean(activeLut) && lutStatus === "ready";
-    const programMediaStyle = {
+    const [sourceRatio, setSourceRatio] = useState(0);
+    const [draft, setDraft] = useState<ClipTransform | null>(null);
+    const frameHandle = useRef<HTMLDivElement>(null);
+    const drag = useRef<{ x: number; y: number; value: ClipTransform } | null>(null);
+    const canFrame = editable && active && activeClip && !lockedTracks.has(activeClip.track) && activeItem?.url && (activeItem.importKind === "video" || activeItem.importKind === "image");
+    const framing = draft ?? activeClip?.transform ?? centered;
+    const layout = frameLayout(framing, sourceRatio || outputRatio, outputRatio);
+    const programMediaStyle: React.CSSProperties = {
         opacity: activeClip ? clipVideoOpacity(activeClip, playhead) : 1,
-        transform: `translate(${(activeClip?.transform?.x ?? 0) * 100}%, ${(activeClip?.transform?.y ?? 0) * 100}%) scale(${activeClip?.transform?.scale ?? 1})`,
+        ...(framing.fit && sourceRatio ? {
+            width: layout.width * 100 + "%", height: layout.height * 100 + "%",
+            left: layout.left * 100 + "%", top: layout.top * 100 + "%",
+            maxWidth: "none", maxHeight: "none", objectFit: "fill" as const,
+        } : {
+            transform: `translate(${framing.x * 100}%, ${framing.y * 100}%) scale(${framing.scale})`,
+        }),
     };
 
     const selectOnly = (id: string) => {
@@ -410,6 +426,56 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         pushHistory();
         setClips(update);
     };
+
+    const beginFrame = () => {
+        if (!canFrame || !activeClip || draft) return;
+        setPlaying(false);
+        selectOnly(activeClip.id);
+        setDraft(framing.fit === "cover" || framing.fit === "free" ? framing : { ...centered, opacity: framing.opacity });
+    };
+    const applyFrame = () => {
+        if (!draft || !canFrame || !activeClip) return;
+        commitClips((previous) => previous.map((clip) => clip.id === activeClip.id ? { ...clip, transform: draft } : clip));
+        setDraft(null);
+    };
+    useEffect(() => {
+        drag.current = null;
+        setDraft(null);
+    }, [activeClip?.id, activeClip?.transform, activeItem?.url, aspectRatio, canFrame]);
+    useEffect(() => {
+        if (playing) setDraft(null);
+    }, [playing]);
+    const editingFrame = Boolean(draft);
+    useEffect(() => {
+        onReframingChange?.(editingFrame);
+        return () => onReframingChange?.(false);
+    }, [editingFrame, onReframingChange]);
+    useEffect(() => {
+        const element = frameHandle.current;
+        if (!element) return;
+        const zoom = (event: WheelEvent) => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (drag.current) return;
+            setDraft((current) => current && ({ ...current, scale: Math.max(current.fit === "cover" ? 1 : 0.1, Math.min(4, Math.round((current.scale - Math.sign(event.deltaY) * 0.05) * 100) / 100)) }));
+        };
+        element.addEventListener("wheel", zoom, { passive: false });
+        return () => element.removeEventListener("wheel", zoom);
+    }, [editingFrame]);
+    useEffect(() => {
+        if (!draft) return;
+        const handle = (event: KeyboardEvent) => {
+            if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+            if (event.key === "Enter" || event.key === "Escape") {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                if (event.key === "Enter") applyFrame();
+                else setDraft(null);
+            }
+        };
+        window.addEventListener("keydown", handle, true);
+        return () => window.removeEventListener("keydown", handle, true);
+    }, [draft, activeClip?.id, canFrame]);
 
     const clearHistory = () => {
         pastRef.current = [];
@@ -1644,10 +1710,15 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                         <span className="min-w-0 flex-1 truncate text-stone-800 dark:text-stone-200">
                             {activeItem ? (activeItem.kind === "placeholder" ? `${t("editor.rough.notUploaded")} · ${activeItem.shot}` : activeItem.title) : t("editor.rough.timelineEmpty")}
                         </span>
+                        {canFrame && (draft ? <>
+                            <span>{Math.round(draft.scale * 100)}%</span>
+                            <button type="button" onClick={() => setDraft(null)}>{t("common.cancel")}</button>
+                            <button type="button" className="text-amber-500" onClick={applyFrame}>{t("editor.inspector.applyFrame")}</button>
+                        </> : <button type="button" className="text-amber-500" onClick={beginFrame}>{t("editor.inspector.reframe")}</button>)}
                         <span className="shrink-0 tabular-nums text-stone-500 dark:text-stone-400">{formatTimecode(playhead / fps, fps)}</span>
                     </div>
                     <div className="editor-program-monitor relative min-h-0 flex-1">
-                        <div ref={programPictureRef} className="editor-program-picture">
+                        <div ref={programPictureRef} className={cn("editor-program-picture", draft && "is-reframing")} onDoubleClick={beginFrame}>
                             <div className="editor-program-canvas" style={programContentBox ? { left: programContentBox.left, top: programContentBox.top, width: programContentBox.width, height: programContentBox.height, right: "auto", bottom: "auto" } : { aspectRatio: String(outputRatio) }}>
                             {activeItem?.kind === "placeholder" ? (
                                 <div className="flex h-full flex-col items-center justify-center gap-1 text-sm text-stone-500">
@@ -1656,13 +1727,13 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                                 </div>
                             ) : activeItem?.importKind === "video" && activeItem.url ? (
                                 <>
-                                    <video ref={programVideo} playsInline crossOrigin={mediaCrossOrigin(activeItem.url)} className="editor-program-media" style={{ ...programMediaStyle, opacity: graded ? 0 : programMediaStyle.opacity }} />
+                                    <video ref={programVideo} onLoadedMetadata={({ currentTarget: v }) => setSourceRatio(v.videoWidth / v.videoHeight)} playsInline crossOrigin={mediaCrossOrigin(activeItem.url)} className="editor-program-media" style={{ ...programMediaStyle, opacity: graded ? 0 : programMediaStyle.opacity }} />
                                     <canvas ref={programFrameRef} className={cn("editor-program-media pointer-events-none", frameHold ? "opacity-100" : "opacity-0")} style={{ ...programMediaStyle, opacity: frameHold && activeClip && !graded ? programMediaStyle.opacity : 0 }} />
                                     {activeLut ? <LutPreview lut={activeLut} getSource={() => programVideo.current} onStatus={setLutStatus} className="editor-program-media pointer-events-none" style={programMediaStyle} /> : null}
                                 </>
                             ) : activeItem?.importKind === "image" && activeItem.url ? (
                                 <>
-                                    <img ref={programImageRef} crossOrigin={mediaCrossOrigin(activeItem.url)} src={activeItem.url} alt={activeItem.title} className="editor-program-media" style={{ ...programMediaStyle, opacity: graded ? 0 : programMediaStyle.opacity }} />
+                                    <img ref={programImageRef} onLoad={({ currentTarget: img }) => setSourceRatio(img.naturalWidth / img.naturalHeight)} crossOrigin={mediaCrossOrigin(activeItem.url)} src={activeItem.url} alt={activeItem.title} className="editor-program-media" style={{ ...programMediaStyle, opacity: graded ? 0 : programMediaStyle.opacity }} />
                                     {activeLut ? <LutPreview lut={activeLut} getSource={() => programImageRef.current} onStatus={setLutStatus} className="editor-program-media pointer-events-none" style={programMediaStyle} /> : null}
                                 </>
                             ) : (
@@ -1686,6 +1757,22 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                                     {activeCaption.text}
                                 </div>
                             ) : null}
+                            {draft && <div ref={frameHandle} className="editor-frame-handle" title={t("editor.inspector.reframeHint")}
+                                onPointerDown={(e) => {
+                                    if (e.button !== 0) return;
+                                    e.preventDefault();
+                                    e.currentTarget.setPointerCapture(e.pointerId);
+                                    drag.current = { x: e.clientX, y: e.clientY, value: draft };
+                                }}
+                                onPointerMove={(e) => {
+                                    if (!drag.current || !e.currentTarget.hasPointerCapture(e.pointerId)) return;
+                                    const box = e.currentTarget.getBoundingClientRect();
+                                    const start = drag.current;
+                                    setDraft(panFrame(start.value, layout, (e.clientX - start.x) / box.width, (e.clientY - start.y) / box.height));
+                                }}
+                                onLostPointerCapture={() => { drag.current = null; }}
+                                onDoubleClick={(e) => { e.stopPropagation(); setDraft({ ...centered, opacity: draft.opacity }); }}
+                            />}
                             </div>
                         </div>
                         <MasterMeter levels={masterMeters} />

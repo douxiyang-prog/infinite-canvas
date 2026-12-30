@@ -113,6 +113,7 @@ export type TimelineClip = {
 };
 
 export type ClipTransform = {
+    fit?: "cover" | "contain" | "free";
     scale: number;
     x: number;
     y: number;
@@ -166,8 +167,8 @@ export type TimelineProject = {
     projectCode: string;
     eps: string;
     fps: number;
-    aspectRatio?: "16:9" | "9:16" | "1:1";
-    resolution?: "3840x2160" | "2160x3840" | "1920x1080" | "1280x720" | "1080x1080";
+    aspectRatio?: import("./sequence-format").SequenceRatio;
+    resolution?: import("./sequence-format").SequenceResolution;
     mediaGroups: MediaGroup[];
     tracks: TimelineTrack[];
     clips: TimelineClip[];

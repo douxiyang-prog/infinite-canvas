@@ -8,6 +8,7 @@ import { exportTimelineVideo, mediaCacheUrl, type TimelineExportClip } from "@/s
 
 import { exportColorGrade } from "./color-grade";
 import { saveBlobFile } from "./project-file";
+import { ratioFor, resolutionOptions, sequenceResolution, type SequenceResolution } from "./sequence-format";
 import { isAudioTrackId, type CaptionBlock, type CaptionStyle, type ReviewItem, type TimelineClip } from "./types";
 
 const TRACK_ORDER: Record<string, number> = { V1: 0, V2: 1, V3: 2 };
@@ -26,7 +27,7 @@ export function ExportVideoDialog({
     outPoint,
     captions,
     captionStyle,
-    initialResolution,
+    initialResolution = "1920x1080",
 }: {
     open: boolean;
     onClose: () => void;
@@ -41,13 +42,14 @@ export function ExportVideoDialog({
     outPoint?: number | null;
     captions?: CaptionBlock[];
     captionStyle?: CaptionStyle;
-    initialResolution?: "3840x2160" | "2160x3840" | "1920x1080" | "1280x720" | "1080x1080";
+    initialResolution?: SequenceResolution;
 }) {
     const { message } = App.useApp();
     const { t } = useTranslation();
     const [scope, setScope] = useState<"all" | "range">("all");
     const [format, setFormat] = useState<"mp4" | "mov">("mp4");
-    const [resolution, setResolution] = useState("1920x1080");
+    const ratio = ratioFor(initialResolution);
+    const [resolution, setResolution] = useState<SequenceResolution>(initialResolution);
     const [start, setStart] = useState(0);
     const [end, setEnd] = useState(0);
     const [busy, setBusy] = useState(false);
@@ -62,7 +64,7 @@ export function ExportVideoDialog({
         const hasRange = (inPoint !== null && inPoint !== undefined) || (outPoint !== null && outPoint !== undefined);
         setScope(hasRange ? "range" : "all");
         setFormat("mp4");
-        setResolution(initialResolution || "1920x1080");
+        setResolution(initialResolution);
         setStart(inPoint !== null && inPoint !== undefined ? inPoint / fps : 0);
         setEnd(outPoint !== null && outPoint !== undefined ? outPoint / fps : Math.max(0.04, totalSeconds));
         setError("");
@@ -136,7 +138,7 @@ export function ExportVideoDialog({
                 });
             }
             if (!exportClips.length) throw new Error(t("editor.exportVideo.noMedia"));
-            const [width, height] = resolution.split("x").map(Number);
+            const [width, height] = sequenceResolution(ratio, resolution).split("x").map(Number);
             setProgress(t("editor.exportVideo.exporting"));
             const output = await exportTimelineVideo({
                 clips: exportClips,
@@ -208,17 +210,11 @@ export function ExportVideoDialog({
                         />
                     </div>
                     <div>
-                        <div className="mb-1 text-xs text-stone-500">{t("editor.exportVideo.resolution")}</div>
+                        <div className="mb-1 text-xs text-stone-500">{t("editor.exportVideo.resolution")} · {ratio}</div>
                         <Select
                             className="w-full"
                             value={resolution}
-                            options={[
-                                { value: "3840x2160", label: "3840 × 2160 · 4K" },
-                                { value: "2160x3840", label: "2160 × 3840 · 4K Portrait" },
-                                { value: "1920x1080", label: "1920 × 1080" },
-                                { value: "1080x1080", label: "1080 × 1080" },
-                                { value: "1280x720", label: "1280 × 720" },
-                            ]}
+                            options={resolutionOptions(ratio)}
                             onChange={setResolution}
                         />
                     </div>

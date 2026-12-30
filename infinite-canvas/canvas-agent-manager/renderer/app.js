@@ -224,3 +224,31 @@ elements.clearLogs.addEventListener("click", () => {
 
 window.manager.onState(render);
 run(() => window.manager.getState());
+
+const videoStatus = document.querySelector("#video-status");
+const videoDetail = document.querySelector("#video-detail");
+const videoOptions = document.querySelector("#video-options");
+const videoButtons = document.querySelectorAll(".video-card button");
+window.manager.onVideoProgress((text) => { videoDetail.textContent = text; });
+async function updateVideo(action) {
+  videoButtons.forEach((button) => { button.disabled = true; });
+  videoStatus.className = "proxy-status disabled";
+  videoStatus.textContent = action === "check" ? "检测中" : "安装中";
+  videoDetail.textContent = action === "offline" ? "请选择安装包…" : "正在检查视频插件…";
+  try {
+    const result = await window.manager.video(action);
+    videoStatus.textContent = result.ready ? "可用" : "不可用";
+    videoStatus.classList.toggle("enabled", result.ready);
+    videoStatus.classList.toggle("disabled", !result.ready);
+    videoDetail.textContent = result.detail;
+    videoOptions.hidden = Boolean(result.managed || result.custom);
+    if (result.managed && action !== "check") showToast("视频插件已就绪，可直接重新提交视频");
+  } catch (error) {
+    videoStatus.textContent = action === "check" ? "检测失败" : "安装失败";
+    videoDetail.textContent = error.message.replace(/^Error invoking remote method .*?: Error: /, "");
+  } finally {
+    videoButtons.forEach((button) => { button.disabled = false; });
+  }
+}
+for (const button of videoButtons) button.addEventListener("click", () => updateVideo(button.id.slice(6)));
+void updateVideo("check");

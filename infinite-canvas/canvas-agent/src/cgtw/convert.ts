@@ -1,14 +1,12 @@
 import { spawn } from "node:child_process";
-import fs from "node:fs";
+import { resolveFfmpeg } from "../utils/ffmpeg.js";
 
 import { CgtwError } from "./client.js";
 
 export type ConvertOptions = { kind: "review" | "render"; fps: number | null; frames: number | null; trim: boolean };
 
-/** 优先用环境变量，其次是 CGTW 客户端自带的 ffmpeg，最后是 PATH 里的 ffmpeg。 */
 export function findFfmpeg() {
-    const candidates = [process.env.CANVAS_FFMPEG, "C:\\CgTeamWork_v7\\bin\\base\\app\\ffmpeg.exe", "C:\\CgTeamWork_v6\\bin\\base\\app\\ffmpeg.exe", "C:\\cgteamwork\\bin\\base\\app\\ffmpeg.exe"];
-    return candidates.find((file): file is string => !!file && fs.existsSync(file)) || "ffmpeg";
+    return resolveFfmpeg().file;
 }
 
 /** 小样：ProRes 422 LT、缩放到 1920x1080（保持比例，补黑边）；大样：ProRes 4444 XQ，保持原分辨率。 */
@@ -50,7 +48,7 @@ export function convertToProres(input: string, output: string, options: ConvertO
         child.stderr.on("data", (chunk) => {
             tail = (tail + chunk).slice(-1500);
         });
-        child.once("error", () => reject(new CgtwError(422, "未找到 ffmpeg，无法转换。请安装 CGTW 客户端，或设置环境变量 CANVAS_FFMPEG 指向 ffmpeg.exe")));
+        child.once("error", () => reject(new CgtwError(422, "无法启动 FFmpeg，请在酷鲸 AI 管理器的「视频插件」中检查并安装 FFmpeg")));
         child.once("close", (code) => (code === 0 ? resolve() : reject(new CgtwError(422, `视频转换失败：${tail.trim().split("\n").slice(-3).join(" ") || `ffmpeg 退出码 ${code}`}`))));
     });
 }
