@@ -33,6 +33,9 @@ import { CanvasConfigNodePanel } from "@/components/canvas/canvas-config-node-pa
 import { CanvasNodeContextMenu } from "@/components/canvas/canvas-context-menu";
 import { CanvasNodeAngleDialog, type CanvasImageAngleParams } from "@/components/canvas/canvas-node-angle-dialog";
 import { CanvasNodeRelightDialog } from "@/components/canvas/canvas-node-relight-dialog";
+import { CanvasNodePaletteDialog } from "@/components/canvas/canvas-node-palette-dialog";
+import { CanvasNodeDepthDialog } from "@/components/canvas/canvas-node-depth-dialog";
+import { CanvasNodeSuperResolveDialog, type VideoEnhanceResolution } from "@/components/canvas/canvas-node-super-resolve-dialog";
 import { CanvasNodeCropDialog, type CanvasImageCropRect } from "@/components/canvas/canvas-node-crop-dialog";
 import { CanvasNodeMaskEditDialog, type CanvasImageMaskEditPayload } from "@/components/canvas/canvas-node-mask-edit-dialog";
 import { CanvasNodeSplitDialog, type CanvasImageSplitParams } from "@/components/canvas/canvas-node-split-dialog";
@@ -41,6 +44,7 @@ import { CanvasNodeUpscaleDialog, type CanvasImageUpscaleParams } from "@/compon
 import { buildNodeGenerationContext, buildNodeGenerationInputs, buildNodeResponseMessages, hydrateNodeGenerationContext, type NodeGenerationInput } from "@/components/canvas/canvas-node-generation";
 import { CanvasNodeHoverToolbar, CanvasNodeInfoModal } from "@/components/canvas/canvas-node-hover-toolbar";
 import { CanvasSelectionToolbar } from "@/components/canvas/canvas-selection-toolbar";
+import { CanvasVideoCompareDialog, CanvasVideoComparePicker } from "@/components/canvas/canvas-video-compare-dialog";
 import { InfiniteCanvas } from "@/components/canvas/infinite-canvas";
 import { Minimap } from "@/components/canvas/canvas-mini-map";
 import { CanvasNode } from "@/components/canvas/canvas-node";
@@ -59,6 +63,7 @@ import { exportCanvasProjects, exportSelectedCanvasContent } from "@/lib/canvas/
 import { mergeCanvasArchiveIntoCanvas } from "@/lib/canvas/canvas-import";
 import { appendLensComboPrompt } from "@/lib/canvas/canvas-lens-combo";
 import { getLayerDecompositionLimit } from "@/lib/canvas/canvas-layer-decomposition";
+import { extractImagePalette, renderPaletteDataUrl } from "@/lib/canvas/canvas-palette";
 import { subtractLayersFromBase } from "@/lib/canvas/canvas-layer-composite";
 import { applyNodeConfigPatch, audioMetadata, buildAudioGenerationMetadata, buildImageGenerationMetadata, createCanvasNode, imageMetadata, videoMetadata } from "@/lib/canvas/canvas-node-factory";
 import {
@@ -171,6 +176,20 @@ function applyGeneratedVideo(item: CanvasNodeData, video: UploadedFile, extra: C
         height: videoSize.height,
         position: { x: item.position.x + item.width / 2 - videoSize.width / 2, y: item.position.y + item.height / 2 - videoSize.height / 2 },
         metadata: { ...item.metadata, ...videoMetadata(video), videoElapsedMs, videoProgress: undefined, videoProgressPhase: undefined, videoProgressStartedAt: undefined, videoExpectedMs: undefined, ...extra },
+    };
+}
+
+function nodeReferenceVideo(node: CanvasNodeData): ReferenceVideo {
+    return {
+        id: node.id,
+        name: `${node.title || node.id}.mp4`,
+        type: node.metadata?.mimeType || "video/mp4",
+        url: node.metadata?.content || "",
+        storageKey: node.metadata?.storageKey,
+        bytes: node.metadata?.bytes,
+        width: node.metadata?.naturalWidth,
+        height: node.metadata?.naturalHeight,
+        durationMs: node.metadata?.durationMs,
     };
 }
 
@@ -295,7 +314,12 @@ function InfiniteCanvasPage() {
     const [superResolveNodeId, setSuperResolveNodeId] = useState<string | null>(null);
     const [angleNodeId, setAngleNodeId] = useState<string | null>(null);
     const [relightNodeId, setRelightNodeId] = useState<string | null>(null);
+    const [relightVideoFrame, setRelightVideoFrame] = useState("");
+    const [paletteNodeId, setPaletteNodeId] = useState<string | null>(null);
+    const [depthNodeId, setDepthNodeId] = useState<string | null>(null);
     const [previewNodeId, setPreviewNodeId] = useState<string | null>(null);
+    const [comparePair, setComparePair] = useState<[CanvasNodeData, CanvasNodeData] | null>(null);
+    const [compareSourceNodeId, setCompareSourceNodeId] = useState<string | null>(null);
     const [hoverPreviewNodeId, setHoverPreviewNodeId] = useState<string | null>(null);
     const [previewImageId, setPreviewImageId] = useState<string | null>(null);
     const [titleEditing, setTitleEditing] = useState(false);
@@ -859,6 +883,33 @@ function InfiniteCanvasPage() {
     const superResolveNode = superResolveNodeId ? nodeById.get(superResolveNodeId) || null : null;
     const angleNode = angleNodeId ? nodeById.get(angleNodeId) || null : null;
     const relightNode = relightNodeId ? nodeById.get(relightNodeId) || null : null;
+    const paletteNode = paletteNodeId ? nodeById.get(paletteNodeId) || null : null;
+    const depthNode = depthNodeId ? nodeById.get(depthNodeId) || null : null;
+    const relightVideoSource = relightNode?.type === CanvasNodeType.Video ? relightNode : null;
+    const relightVideoContent = relightVideoSource?.metadata?.content || "";
+    const relightVideoSourceId = relightVideoSource?.id || "";
+    useEffect(() => {
+        setRelightVideoFrame("");
+        if (!relightVideoContent) return;
+        let cancelled = false;
+        const videoEl = Array.from(containerRef.current?.querySelectorAll<HTMLVideoElement>("video[data-canvas-video]") || []).find((item) => item.dataset.canvasVideo === relightVideoSourceId);
+        void captureVideoFrame(relightVideoContent, "current", videoEl?.currentTime || 0)
+            .then((blob) => new Promise<string>((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(String(reader.result));
+                reader.onerror = () => reject(reader.error);
+                reader.readAsDataURL(blob);
+            }))
+            .then((dataUrl) => {
+                if (!cancelled) setRelightVideoFrame(dataUrl);
+            })
+            .catch(() => {
+                if (!cancelled) setRelightVideoFrame("");
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [relightVideoSourceId, relightVideoContent]);
     const submitNodeToEditor = async (node: CanvasNodeData) => {
         const metadata = node.metadata;
         const baseTitle = node.title?.trim() || node.id;
@@ -943,8 +994,12 @@ function InfiniteCanvasPage() {
     const previewContent = previewImageId ? previewNode?.metadata?.images?.find((image) => image.id === previewImageId)?.content : previewNode?.metadata?.content;
     const hasMultipleSelectedNodes = selectedNodeIds.size > 1;
     const selectedNodes = useMemo(() => nodes.filter((node) => selectedNodeIds.has(node.id)), [nodes, selectedNodeIds]);
+    const compareSourceNode = compareSourceNodeId ? nodeById.get(compareSourceNodeId) || null : null;
     const canGroupSelection = canGroupSelectedNodes(selectedNodeIds, nodes);
     const canUngroupSelection = canUngroupSelectedNodes(selectedNodeIds, nodes);
+    // 按选中顺序取节点：先选中 = 旧（上层），后选中 = 新（下层）
+    const selectedNodesInOrder = useMemo(() => Array.from(selectedNodeIds).map((id) => nodeById.get(id)).filter((node): node is CanvasNodeData => Boolean(node)), [selectedNodeIds, nodeById]);
+    const canCompareSelection = selectedNodesInOrder.length === 2 && selectedNodesInOrder.every((node) => node.type === CanvasNodeType.Video && Boolean(node.metadata?.content));
     const activeNodeId = hasMultipleSelectedNodes ? null : hoveredNodeId || (selectedNodeIds.size === 1 ? Array.from(selectedNodeIds)[0] : null);
     const groupChildCountById = useMemo(() => {
         const map = new Map<string, number>();
@@ -1098,6 +1153,8 @@ function InfiniteCanvasPage() {
             setMaskEditNodeId((current) => (current && allIds.has(current) ? null : current));
             setAngleNodeId((current) => (current && allIds.has(current) ? null : current));
             setRelightNodeId((current) => (current && allIds.has(current) ? null : current));
+            setPaletteNodeId((current) => (current && allIds.has(current) ? null : current));
+            setDepthNodeId((current) => (current && allIds.has(current) ? null : current));
             setPreviewNodeId((current) => (current && allIds.has(current) ? null : current));
             setRunningNodeId((current) => (current && allIds.has(current) ? null : current));
             setReferencePickerNodeId((current) => (current && allIds.has(current) ? null : current));
@@ -1202,6 +1259,8 @@ function InfiniteCanvasPage() {
         setMaskEditNodeId(null);
         setAngleNodeId(null);
         setRelightNodeId(null);
+        setPaletteNodeId(null);
+        setDepthNodeId(null);
         setPreviewNodeId(null);
         setRunningNodeId(null);
         deselectCanvas();
@@ -2229,6 +2288,43 @@ function InfiniteCanvasPage() {
         [effectiveConfig.model, effectiveConfig.textModel, message, t],
     );
 
+    const extractPaletteNode = useCallback(
+        async (node: CanvasNodeData, count: number) => {
+            if (!node.metadata?.content) return;
+            setPaletteNodeId(null);
+            try {
+                const colors = await extractImagePalette(node.metadata.content, count);
+                if (!colors.length) {
+                    message.warning(t("canvas.editors.paletteEmpty"));
+                    return;
+                }
+                const image = await uploadImage(renderPaletteDataUrl(colors), { area: "output" });
+                const width = Math.min(node.width, Math.max(220, image.width));
+                const childId = nanoid();
+                const child: CanvasNodeData = {
+                    id: childId,
+                    type: CanvasNodeType.Image,
+                    title: t("canvas.projectPage.paletteNodeTitle", { count: colors.length }),
+                    position: { x: node.position.x + node.width + 96, y: node.position.y },
+                    width,
+                    height: width * (image.height / image.width),
+                    metadata: {
+                        ...imageMetadata(image),
+                        prompt: node.metadata?.prompt,
+                    },
+                };
+                setNodes((prev) => [...prev, child]);
+                setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }]);
+                setSelectedNodeIds(new Set([childId]));
+                setSelectedConnectionId(null);
+                setDialogNodeId(childId);
+            } catch (error) {
+                message.error(error instanceof Error ? error.message : t("canvas.editors.paletteFailed"));
+            }
+        },
+        [message, t],
+    );
+
     const cropImageNode = useCallback(async (node: CanvasNodeData, crop: CanvasImageCropRect) => {
         if (!node.metadata?.content) return;
         const cropped = await cropDataUrl(node.metadata.content, crop);
@@ -2619,6 +2715,256 @@ function InfiniteCanvasPage() {
             }
         },
         [effectiveConfig, finishGenerationRequest, openConfigDialog, startGenerationRequest, t],
+    );
+
+    const generateRelightVideoNode = useCallback(
+        async (node: CanvasNodeData, params: CanvasImageRelightParams) => {
+            if (!node.metadata?.content) return;
+            const generationConfig = buildGenerationConfig(effectiveConfig, node, "video");
+            if (!isAiConfigReady(generationConfig, generationConfig.model)) {
+                openConfigDialog(true);
+                return;
+            }
+            const childId = nanoid();
+            const spec = nodeSizeFromRatio(generationConfig.size, NODE_DEFAULT_SIZE[CanvasNodeType.Video].width, NODE_DEFAULT_SIZE[CanvasNodeType.Video].height) || NODE_DEFAULT_SIZE[CanvasNodeType.Video];
+            const title = buildRelightLabel(params);
+            const prompt = buildRelightPrompt(params, "video");
+            const requestPrompt = appendLensComboPrompt(prompt, node.metadata?.lensCombo, node.metadata?.lensPrompt);
+            const referenceVideo: ReferenceVideo = {
+                id: node.id,
+                name: `${node.title || node.id}.mp4`,
+                type: node.metadata.mimeType || "video/mp4",
+                url: node.metadata.content,
+                storageKey: node.metadata.storageKey,
+                bytes: node.metadata.bytes,
+                width: node.metadata.naturalWidth,
+                height: node.metadata.naturalHeight,
+                durationMs: node.metadata.durationMs,
+            };
+            const references = [node.metadata.storageKey || node.metadata.content];
+            setRelightNodeId(null);
+            setRunningNodeId(childId);
+            setNodes((prev) => [
+                ...prev,
+                {
+                    id: childId,
+                    type: CanvasNodeType.Video,
+                    title,
+                    position: { x: node.position.x + node.width + 96, y: node.position.y },
+                    width: spec.width,
+                    height: spec.height,
+                    metadata: {
+                        prompt,
+                        relight: { ...params },
+                        lensCombo: node.metadata?.lensCombo,
+                        lensPrompt: node.metadata?.lensPrompt,
+                        status: NODE_STATUS_LOADING,
+                        model: generationConfig.model,
+                        size: generationConfig.size,
+                        seconds: generationConfig.videoSeconds,
+                        videoDurationMode: generationConfig.videoDurationMode,
+                        vquality: generationConfig.vquality,
+                        generateAudio: generationConfig.videoGenerateAudio,
+                        watermark: generationConfig.videoWatermark,
+                        videoMode: generationConfig.videoMode,
+                        videoProgress: 0,
+                        videoProgressPhase: "queued",
+                        videoProgressStartedAt: Date.now(),
+                        videoExpectedMs: estimateVideoGenerationMs(generationConfig),
+                        references,
+                    },
+                },
+            ]);
+            setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }]);
+            setSelectedNodeIds(new Set([childId]));
+            setSelectedConnectionId(null);
+            const controller = startGenerationRequest(childId, node.id, childId);
+            try {
+                await completeVideoNodeTask(
+                    childId,
+                    generationConfig,
+                    requestPrompt,
+                    [],
+                    controller.signal,
+                    {
+                        prompt,
+                        relight: { ...params },
+                        size: generationConfig.size,
+                        seconds: generationConfig.videoSeconds,
+                        videoDurationMode: generationConfig.videoDurationMode,
+                        vquality: generationConfig.vquality,
+                        generateAudio: generationConfig.videoGenerateAudio,
+                        watermark: generationConfig.videoWatermark,
+                        videoMode: generationConfig.videoMode,
+                        references,
+                    },
+                    [referenceVideo],
+                    [],
+                );
+            } catch (error) {
+                if (isGenerationCanceled(error)) return;
+                const errorDetails = error instanceof Error ? error.message : t("canvas.projectPage.generationFailed");
+                setNodes((prev) => prev.map((item) => (item.id === childId ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails } } : item)));
+            } finally {
+                finishGenerationRequest(childId, controller);
+                setRunningNodeId(null);
+            }
+        },
+        [completeVideoNodeTask, effectiveConfig, finishGenerationRequest, isAiConfigReady, openConfigDialog, startGenerationRequest, t],
+    );
+
+    const generateImageEnhanceNode = useCallback(
+        async (node: CanvasNodeData, enhanceModel: string) => {
+            if (!node.metadata?.content) return;
+            const generationConfig = { ...buildGenerationConfig(effectiveConfig, node, "image"), model: enhanceModel, count: "1" };
+            setSuperResolveNodeId(null);
+            if (!isAiConfigReady(generationConfig, generationConfig.model)) {
+                openConfigDialog(true);
+                return;
+            }
+            const childId = nanoid();
+            const imageConfig = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
+            const title = t("canvas.projectPage.superResolveNodeTitle", { name: node.title || t("canvas.nodeTypes.image") });
+            const prompt = "enhance";
+            const sourceReference = [{ id: node.id, name: `${node.title || node.id}.png`, type: node.metadata.mimeType || "image/png", dataUrl: node.metadata.content, storageKey: node.metadata.storageKey }];
+            const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, sourceReference);
+            setRunningNodeId(childId);
+            setNodes((prev) => [
+                ...prev,
+                {
+                    id: childId,
+                    type: CanvasNodeType.Image,
+                    title,
+                    position: { x: node.position.x + node.width + 96, y: node.position.y },
+                    width: node.width,
+                    height: node.height,
+                    metadata: { prompt, status: NODE_STATUS_LOADING, ...generationMetadata },
+                },
+            ]);
+            setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }]);
+            setSelectedNodeIds(new Set([childId]));
+            setSelectedConnectionId(null);
+            const controller = startGenerationRequest(childId, node.id, childId);
+            try {
+                const image = await requestEdit(generationConfig, prompt, sourceReference, { signal: controller.signal }).then((items) => items[0]);
+                const uploaded = await uploadImage(image.dataUrl, { signal: controller.signal, area: "output" });
+                const size = fitNodeSize(uploaded.width, uploaded.height, imageConfig.width, imageConfig.height);
+                setNodes((prev) => prev.map((item) => (item.id === childId ? { ...item, width: size.width, height: size.height, metadata: { ...item.metadata, ...imageMetadata(uploaded), prompt, ...generationMetadata } } : item)));
+            } catch (error) {
+                if (isGenerationCanceled(error)) return;
+                const errorDetails = error instanceof Error ? error.message : t("canvas.projectPage.generationFailed");
+                setNodes((prev) => prev.map((item) => (item.id === childId ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails } } : item)));
+            } finally {
+                finishGenerationRequest(childId, controller);
+                setRunningNodeId(null);
+            }
+        },
+        [effectiveConfig, finishGenerationRequest, isAiConfigReady, openConfigDialog, startGenerationRequest, t],
+    );
+
+    const generateVideoEnhanceNode = useCallback(
+        async (node: CanvasNodeData, enhanceModel: string, resolution: VideoEnhanceResolution) => {
+            if (!node.metadata?.content) return;
+            const generationConfig = { ...buildGenerationConfig(effectiveConfig, node, "video"), model: enhanceModel, vquality: resolution };
+            setSuperResolveNodeId(null);
+            if (!isAiConfigReady(generationConfig, generationConfig.model)) {
+                openConfigDialog(true);
+                return;
+            }
+            const childId = nanoid();
+            const references = [node.metadata.storageKey || node.metadata.content];
+            setRunningNodeId(childId);
+            setNodes((prev) => [
+                ...prev,
+                {
+                    id: childId,
+                    type: CanvasNodeType.Video,
+                    title: t("canvas.projectPage.superResolveNodeTitle", { name: node.title || t("canvas.nodeTypes.video") }),
+                    position: { x: node.position.x + node.width + 96, y: node.position.y },
+                    width: node.width,
+                    height: node.height,
+                    metadata: {
+                        prompt: "enhance",
+                        taskType: "enhance",
+                        sourceNodeId: node.id,
+                        status: NODE_STATUS_LOADING,
+                        model: generationConfig.model,
+                        vquality: resolution,
+                        references,
+                        videoProgress: 0,
+                        videoProgressPhase: "queued",
+                        videoProgressStartedAt: Date.now(),
+                    },
+                },
+            ]);
+            setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }]);
+            setSelectedNodeIds(new Set([childId]));
+            setSelectedConnectionId(null);
+            const controller = startGenerationRequest(childId, node.id, childId);
+            try {
+                await completeVideoNodeTask(childId, generationConfig, "enhance", [], controller.signal, { prompt: "enhance", taskType: "enhance", sourceNodeId: node.id, vquality: resolution, references }, [nodeReferenceVideo(node)], []);
+            } catch (error) {
+                if (isGenerationCanceled(error)) return;
+                const errorDetails = error instanceof Error ? error.message : t("canvas.projectPage.generationFailed");
+                setNodes((prev) => prev.map((item) => (item.id === childId ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails } } : item)));
+            } finally {
+                finishGenerationRequest(childId, controller);
+                setRunningNodeId(null);
+            }
+        },
+        [completeVideoNodeTask, effectiveConfig, finishGenerationRequest, isAiConfigReady, openConfigDialog, startGenerationRequest, t],
+    );
+
+    const generateDepthVideoNode = useCallback(
+        async (node: CanvasNodeData, depthModel: string) => {
+            if (!node.metadata?.content) return;
+            const generationConfig = { ...buildGenerationConfig(effectiveConfig, node, "video"), model: depthModel };
+            setDepthNodeId(null);
+            if (!isAiConfigReady(generationConfig, generationConfig.model)) {
+                openConfigDialog(true);
+                return;
+            }
+            const childId = nanoid();
+            const references = [node.metadata.storageKey || node.metadata.content];
+            setRunningNodeId(childId);
+            setNodes((prev) => [
+                ...prev,
+                {
+                    id: childId,
+                    type: CanvasNodeType.Video,
+                    title: t("canvas.projectPage.depthNodeTitle", { name: node.title || t("canvas.nodeTypes.video") }),
+                    position: { x: node.position.x + node.width + 96, y: node.position.y },
+                    width: node.width,
+                    height: node.height,
+                    metadata: {
+                        prompt: "depth",
+                        taskType: "depth",
+                        sourceNodeId: node.id,
+                        status: NODE_STATUS_LOADING,
+                        model: generationConfig.model,
+                        references,
+                        videoProgress: 0,
+                        videoProgressPhase: "queued",
+                        videoProgressStartedAt: Date.now(),
+                    },
+                },
+            ]);
+            setConnections((prev) => [...prev, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }]);
+            setSelectedNodeIds(new Set([childId]));
+            setSelectedConnectionId(null);
+            const controller = startGenerationRequest(childId, node.id, childId);
+            try {
+                await completeVideoNodeTask(childId, generationConfig, "depth", [], controller.signal, { prompt: "depth", taskType: "depth", sourceNodeId: node.id, references }, [nodeReferenceVideo(node)], []);
+            } catch (error) {
+                if (isGenerationCanceled(error)) return;
+                const errorDetails = error instanceof Error ? error.message : t("canvas.projectPage.generationFailed");
+                setNodes((prev) => prev.map((item) => (item.id === childId ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails } } : item)));
+            } finally {
+                finishGenerationRequest(childId, controller);
+                setRunningNodeId(null);
+            }
+        },
+        [completeVideoNodeTask, effectiveConfig, finishGenerationRequest, isAiConfigReady, openConfigDialog, startGenerationRequest, t],
     );
 
     const handleFontSizeChange = useCallback((nodeId: string, fontSize: number) => {
@@ -3350,6 +3696,35 @@ function InfiniteCanvasPage() {
                 await pollVideoNodeTask(node);
                 return;
             }
+            if (node.type === CanvasNodeType.Video && (node.metadata?.taskType === "depth" || node.metadata?.taskType === "enhance")) {
+                const taskType = node.metadata.taskType;
+                const depthSource = node.metadata.sourceNodeId ? nodesRef.current.find((item) => item.id === node.metadata?.sourceNodeId) : null;
+                if (!depthSource?.metadata?.content) {
+                    message.error(t(taskType === "enhance" ? "canvas.superResolve.sourceMissing" : "canvas.depth.sourceMissing"));
+                    return;
+                }
+                const depthConfig = { ...buildGenerationConfig(effectiveConfig, node, "video"), model: node.metadata.model || effectiveConfig.videoModel, count: "1" };
+                if (!isAiConfigReady(depthConfig, depthConfig.model)) {
+                    openConfigDialog(true);
+                    return;
+                }
+                const references = [depthSource.metadata.storageKey || depthSource.metadata.content];
+                setRunningNodeId(node.id);
+                setNodes((prev) => prev.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_LOADING, errorDetails: undefined, videoProgress: 0, videoProgressPhase: "queued", videoProgressStartedAt: Date.now(), references } } : item)));
+                const controller = startGenerationRequest(node.id, depthSource.id, node.id);
+                try {
+                    await completeVideoNodeTask(node.id, depthConfig, taskType, [], controller.signal, { prompt: taskType, taskType, sourceNodeId: depthSource.id, references }, [nodeReferenceVideo(depthSource)], []);
+                } catch (error) {
+                    if (isGenerationCanceled(error)) return;
+                    const errorDetails = error instanceof Error ? error.message : t("canvas.projectPage.generationFailed");
+                    message.error(errorDetails);
+                    setNodes((prev) => prev.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, status: NODE_STATUS_ERROR, errorDetails } } : item)));
+                } finally {
+                    finishGenerationRequest(node.id, controller);
+                    setRunningNodeId(null);
+                }
+                return;
+            }
             const sourceNode = findRetrySourceNode(node.id, nodesRef.current, connectionsRef.current) || node;
             const savedImageMetadata = node.type === CanvasNodeType.Image ? node.metadata : undefined;
             const hasSavedImageMetadata = Boolean(savedImageMetadata?.generationType);
@@ -3995,6 +4370,8 @@ function InfiniteCanvasPage() {
                     onDecreaseFont={(node) => handleFontSizeChange(node.id, Math.max(10, (node.metadata?.fontSize || 14) - 2))}
                     onIncreaseFont={(node) => handleFontSizeChange(node.id, Math.min(32, (node.metadata?.fontSize || 14) + 2))}
                     onToggleDialog={(node) => setDialogNodeId((current) => (current === node.id ? null : node.id))}
+                    onCompare={(node) => setCompareSourceNodeId(node.id)}
+                    onDepth={(node) => setDepthNodeId(node.id)}
                     onGenerateImage={generateImageFromTextNode}
                     onUpload={(node) => handleUploadRequest(node.id)}
                     onDownload={downloadNodeImage}
@@ -4003,6 +4380,7 @@ function InfiniteCanvasPage() {
                     onMaskEdit={(node) => setMaskEditNodeId(node.id)}
                     onCrop={(node) => setCropNodeId(node.id)}
                     onRelight={(node) => setRelightNodeId(node.id)}
+                    onPalette={(node) => setPaletteNodeId(node.id)}
                     onSplit={(node) => setSplitNodeId(node.id)}
                     onLayerDecomposition={(node) => {
                         if (!getLayerDecompositionLimit(buildGenerationConfig(effectiveConfig, node, "image").model)) {
@@ -4029,9 +4407,11 @@ function InfiniteCanvasPage() {
                         showToolbar={!isNodeDragging && !isNodeResizing}
                         canGroup={canGroupSelection}
                         canUngroup={canUngroupSelection}
+                        canCompare={canCompareSelection}
                         onGroup={groupSelection}
                         onUngroup={ungroupSelection}
                         onExport={exportSelectedContent}
+                        onCompare={() => setComparePair(selectedNodesInOrder as [CanvasNodeData, CanvasNodeData])}
                     />
                 ) : null}
 
@@ -4116,6 +4496,16 @@ function InfiniteCanvasPage() {
 
                 <CanvasNodeInfoModal node={infoNode} open={Boolean(infoNode)} onClose={() => setInfoNodeId(null)} />
                 <CanvasPluginManagerModal open={pluginManagerOpen} onClose={() => setPluginManagerOpen(false)} />
+                <CanvasVideoCompareDialog nodes={comparePair} open={Boolean(comparePair)} onClose={() => setComparePair(null)} />
+                <CanvasVideoComparePicker
+                    source={compareSourceNode}
+                    videos={nodes}
+                    onClose={() => setCompareSourceNodeId(null)}
+                    onPick={(oldNode) => {
+                        if (compareSourceNode) setComparePair([oldNode, compareSourceNode]);
+                        setCompareSourceNodeId(null);
+                    }}
+                />
 
                 {cropNode?.metadata?.content ? <CanvasNodeCropDialog dataUrl={cropNode.metadata.content} open={Boolean(cropNode)} onClose={() => setCropNodeId(null)} onConfirm={(crop) => void cropImageNode(cropNode!, crop)} /> : null}
 
@@ -4141,24 +4531,44 @@ function InfiniteCanvasPage() {
                     <CanvasNodeUpscaleDialog dataUrl={upscaleNode.metadata.content} open={Boolean(upscaleNode)} onClose={() => setUpscaleNodeId(null)} onConfirm={(params) => void upscaleImageNode(upscaleNode!, params)} />
                 ) : null}
 
-                <Modal title={t("canvas.projectPage.superResolve")} open={Boolean(superResolveNode?.metadata?.content)} centered footer={null} onCancel={() => setSuperResolveNodeId(null)}>
-                    <div className="py-8 text-center text-base font-medium">{t("canvas.projectPage.notImplemented")}</div>
-                </Modal>
+                {superResolveNode?.metadata?.content ? (
+                    <CanvasNodeSuperResolveDialog
+                        node={superResolveNode}
+                        open={Boolean(superResolveNode)}
+                        onClose={() => setSuperResolveNodeId(null)}
+                        onMissingConfig={() => openConfigDialog(true)}
+                        onConfirm={(payload) => {
+                            if (superResolveNode.type === CanvasNodeType.Video) void generateVideoEnhanceNode(superResolveNode, payload.model, payload.resolution || "1080p");
+                            else void generateImageEnhanceNode(superResolveNode, payload.model);
+                        }}
+                    />
+                ) : null}
 
                 {angleNode?.metadata?.content ? <CanvasNodeAngleDialog dataUrl={angleNode.metadata.content} open={Boolean(angleNode)} onClose={() => setAngleNodeId(null)} onConfirm={(params) => void generateAngleNode(angleNode!, params)} /> : null}
-                {relightNode?.metadata?.content ? (
+                {relightNode?.metadata?.content && (relightNode.type !== CanvasNodeType.Video || relightVideoFrame) ? (
                     <CanvasNodeRelightDialog
-                        dataUrl={relightNode.metadata.content}
-                        config={{ ...buildGenerationConfig(effectiveConfig, relightNode, "image"), count: "1" }}
+                        dataUrl={relightNode.type === CanvasNodeType.Video ? relightVideoFrame : relightNode.metadata.content}
+                        config={{ ...buildGenerationConfig(effectiveConfig, relightNode, relightNode.type === CanvasNodeType.Video ? "video" : "image"), count: "1" }}
                         initialParams={relightNode.metadata.relight}
                         open={Boolean(relightNode)}
                         onClose={() => setRelightNodeId(null)}
                         onConfirm={(params, prompt, presetId) => {
                             const targetId = relightNode.id;
+                            if (relightNode.type === CanvasNodeType.Video) {
+                                setRelightNodeId(null);
+                                void generateRelightVideoNode(relightNode, params);
+                                return;
+                            }
                             setNodes((prev) => prev.map((item) => (item.id === targetId ? { ...item, metadata: { ...item.metadata, relight: { ...params }, relightPrompt: prompt, lightingPresetId: presetId } } : item)));
                             setRelightNodeId(null);
                         }}
                     />
+                ) : null}
+                {paletteNode?.metadata?.content ? (
+                    <CanvasNodePaletteDialog dataUrl={paletteNode.metadata.content} open={Boolean(paletteNode)} onClose={() => setPaletteNodeId(null)} onConfirm={(count) => void extractPaletteNode(paletteNode, count)} />
+                ) : null}
+                {depthNode?.metadata?.content ? (
+                    <CanvasNodeDepthDialog node={depthNode} open={Boolean(depthNode)} onClose={() => setDepthNodeId(null)} onConfirm={(model) => void generateDepthVideoNode(depthNode, model)} onMissingConfig={() => openConfigDialog(true)} />
                 ) : null}
 
                 <Modal

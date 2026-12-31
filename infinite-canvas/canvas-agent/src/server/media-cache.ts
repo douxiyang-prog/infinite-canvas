@@ -361,7 +361,7 @@ export function exportArgs(files: string[], clips: ExportClip[], width: number, 
             const audioFilters = [`[${index}:a]${atempo[0]}`, ...atempo.slice(1), `volume=${gainDb}dB`];
             if (fadeIn > 0) audioFilters.push(`afade=t=in:st=0:d=${fadeIn}`);
             if (fadeOut > 0) audioFilters.push(`afade=t=out:st=${Math.max(0, clip.duration - fadeOut)}:d=${fadeOut}`);
-            audioFilters.push(`adelay=${Math.round(start * 1000)}|${Math.round(start * 1000)}`);
+            audioFilters.push(`adelay=${Math.round(start * 1000)}|${Math.round(start * 1000)}`, `apad=whole_dur=${duration}`);
             filters.push(`${audioFilters.join(",")}[a${index}]`);
             audioLabels.push(`[a${index}]`);
             return;
@@ -483,10 +483,12 @@ export function exportArgs(files: string[], clips: ExportClip[], width: number, 
         filters.push(`[${previous}]subtitles=filename='${file}'[captioned]`);
         previous = "captioned";
     }
-    if (audioLabels.length === 1) {
-        filters.push(`${audioLabels[0]}apad=pad_dur=${duration},atrim=0:${duration}[mix]`);
-    } else if (audioLabels.length > 1) {
-        filters.push(`${audioLabels.join("")}amix=inputs=${audioLabels.length}:duration=longest:normalize=0,apad=pad_dur=${duration},atrim=0:${duration}[mix]`);
+    if (audioLabels.length) {
+        // CGTW's FFmpeg lacks amix normalize=0. Padding keeps its divisor constant
+        // when a clip ends, so multiplying by the input count restores the sum.
+        const count = audioLabels.length;
+        const mix = count > 1 ? `amix=inputs=${count}:duration=longest,volume=${count},` : "";
+        filters.push(`${audioLabels.join("")}${mix}atrim=0:${duration}[mix]`);
     }
     return [
         "-hide_banner",
@@ -517,8 +519,23 @@ export function exportArgs(files: string[], clips: ExportClip[], width: number, 
     ];
 }
 
+export function reserveVideoOutput(directory: string, title: string, format: "mp4" | "mov") {
+    let stem = title.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").trim().replace(/\.(mp4|mov)$/i, "").slice(0, 180).replace(/[. ]+$/, "") || "export";
+    if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(stem)) stem = "_" + stem;
+    for (let i = 0; ; i++) {
+        const file = path.join(directory, `${stem}${i ? ` (${i})` : ""}.${format}`);
+        try {
+            fs.closeSync(fs.openSync(file, "wx"));
+            return file;
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        }
+    }
+}
+
 export function createMediaCacheRouter() {
     const router = Router();
+    const exportFolders = new Map<string, string>();
 
     router.post("/probe", async (req: Request, res: Response) => {
         const body = req.body as { source?: string; url?: string };
@@ -661,7 +678,8 @@ export function createMediaCacheRouter() {
         }
     });
 
-    router.post("/project/select-directory", async (_req: Request, res: Response) => {
+    router.post(["/project/select-directory", "/export/select-directory"], async (req: Request, res: Response) => {
+        const video = req.path === "/export/select-directory";
         const script = [
             "Add-Type -AssemblyName System.Windows.Forms",
             "$owner = New-Object System.Windows.Forms.Form",
@@ -679,7 +697,7 @@ export function createMediaCacheRouter() {
             "$owner.TopMost = $true",
             "[System.Windows.Forms.Application]::DoEvents()",
             "$dialog = New-Object System.Windows.Forms.FolderBrowserDialog",
-            "$dialog.Description = '选择剪辑台工程保存目录'",
+            video ? "$dialog.Description = '选择视频输出目录'" : "$dialog.Description = '选择剪辑台工程保存目录'",
             "$dialog.ShowNewFolderButton = $true",
             "if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($dialog.SelectedPath))) }",
             "$owner.Close()",
@@ -714,7 +732,14 @@ export function createMediaCacheRouter() {
                     reject(new Error("保存目录结果编码无效"));
                     return;
                 }
-                res.json({ ok: true, path: selected });
+                if (video) {
+                    const folderId = randomUUID();
+                    exportFolders.set(folderId, selected);
+                    setTimeout(() => exportFolders.delete(folderId), 15 * 60_000).unref();
+                    res.json({ ok: true, folderId });
+                } else {
+                    res.json({ ok: true, path: selected });
+                }
                 resolve();
             });
         }).catch((error) => res.status(422).json({ ok: false, error: error instanceof Error ? error.message : "选择目录失败" }));
@@ -803,8 +828,8 @@ export function createMediaCacheRouter() {
     });
 
     router.post("/export", async (req: Request, res: Response) => {
-        cleanupCache();
         const body = req.body as {
+            folderId?: string;
             clips?: ExportClip[];
             width?: number;
             height?: number;
@@ -814,6 +839,11 @@ export function createMediaCacheRouter() {
             name?: string;
             captions?: { blocks: Array<{ start: number; end: number; text: string }>; style: CaptionExport["style"] };
         };
+        const folderId = body.folderId || "";
+        const directory = exportFolders.get(folderId);
+        if (!directory) return void res.status(422).json({ ok: false, error: "请重新选择视频输出目录" });
+        exportFolders.delete(folderId);
+        cleanupCache();
         const clips = (body.clips || []).filter((clip) => clip.duration > 0 && (clip.source || clip.url));
         if (!clips.length) return void res.status(422).json({ ok: false, error: "没有可导出的片段" });
         const width = Math.max(16, Math.round(Number(body.width) || 1920));
@@ -822,13 +852,13 @@ export function createMediaCacheRouter() {
         const duration = Math.max(0.04, Number(body.duration) || 0);
         const format = body.format === "mov" ? "mov" : "mp4";
         const id = randomUUID();
-        const key = `${id}.${format}`;
         const cacheDir = getMediaCacheDirectory();
-        ensureCacheDir();
-        const output = path.join(cacheDir, key);
+        let output = "";
         const tempFiles: string[] = [];
         const files: string[] = [];
         try {
+            if ([cacheDir, getCgtwCacheDirectory()].some((dir) => path.relative(dir, directory) === "")) throw new Error("请选择缓存目录以外的文件夹");
+            output = reserveVideoOutput(directory, String(body.name || "export"), format);
             for (const [index, clip] of clips.entries()) {
                 if (clip.source && fs.existsSync(clip.source)) {
                     files.push(clip.source);
@@ -894,9 +924,9 @@ export function createMediaCacheRouter() {
                 child.once("close", (code) => (code === 0 ? resolve() : reject(new Error(`视频导出失败：${tail.trim().split("\n").slice(-3).join(" ") || `ffmpeg 退出码 ${code}`}`))));
             });
             const stat = fs.statSync(output);
-            res.json({ ok: true, key, bytes: stat.size, name: String(body.name || `export.${format}`) });
+            res.json({ ok: true, path: output, bytes: stat.size });
         } catch (error) {
-            fs.rmSync(output, { force: true });
+            if (output) fs.rmSync(output, { force: true });
             res.status(422).json({ ok: false, error: error instanceof Error ? error.message : "视频导出失败" });
         } finally {
             for (const file of tempFiles) fs.rmSync(file, { force: true });

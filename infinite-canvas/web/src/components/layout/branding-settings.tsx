@@ -99,6 +99,7 @@ export function BrandingSettings() {
         galaxy: t("branding.galaxy"),
         aurora: t("branding.aurora"),
         rings: t("branding.rings"),
+        "rings-classic": t("branding.ringsClassic"),
         original: t("branding.backgroundOriginal"),
         nebula: t("branding.backgroundNebula"),
         silk: t("branding.backgroundSilk"),

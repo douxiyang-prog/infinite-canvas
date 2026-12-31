@@ -30,7 +30,10 @@ export default function LoginPage() {
     const loginLogoOffsetY = useBrandingStore((state) => state.loginLogoOffsetY);
     const login = useUserStore((state) => state.login);
     const loadSession = useUserStore((state) => state.loadSession);
-    const [randomScene] = useState(() => spaceScenes[Math.floor(Math.random() * spaceScenes.length)]);
+    const [randomScene] = useState(() => {
+        const scenes = spaceScenes.filter((scene) => scene !== "rings-classic");
+        return scenes[Math.floor(Math.random() * scenes.length)];
+    });
     const [submitting, setSubmitting] = useState(false);
     const from = typeof (location.state as { from?: unknown } | null)?.from === "string" ? (location.state as { from: string }).from : "/";
 

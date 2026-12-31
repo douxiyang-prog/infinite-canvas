@@ -23,7 +23,7 @@ type LogoRow = RowDataPacket & {
   logo_mime: string | null;
 };
 
-const loginBackgrounds = ["original", "nebula", "silk", "sunrise", "galaxy", "aurora", "rings", "space-random"] as const;
+const loginBackgrounds = ["original", "nebula", "silk", "sunrise", "galaxy", "aurora", "rings", "rings-classic", "space-random"] as const;
 export type LoginBackgroundMode = (typeof loginBackgrounds)[number];
 
 export function isLoginBackground(value: unknown): value is LoginBackgroundMode {

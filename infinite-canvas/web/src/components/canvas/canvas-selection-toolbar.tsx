@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Download, Group, Ungroup } from "lucide-react";
+import { Columns2, Download, Group, Ungroup } from "lucide-react";
 import { Tooltip } from "antd";
 import { useTranslation } from "react-i18next";
 
@@ -16,18 +16,22 @@ export function CanvasSelectionToolbar({
     showToolbar,
     canGroup,
     canUngroup,
+    canCompare,
     onGroup,
     onUngroup,
     onExport,
+    onCompare,
 }: {
     nodes: CanvasNodeData[];
     viewport: ViewportTransform;
     showToolbar: boolean;
     canGroup: boolean;
     canUngroup: boolean;
+    canCompare: boolean;
     onGroup: () => void;
     onUngroup: () => void;
     onExport?: () => void;
+    onCompare?: () => void;
 }) {
     const { t } = useTranslation();
     const theme = canvasThemes[useThemeStore((state) => state.theme)];
@@ -38,7 +42,7 @@ export function CanvasSelectionToolbar({
     const top = viewport.y + bounds.top * viewport.k - SELECTION_PAD;
     const width = (bounds.right - bounds.left) * viewport.k + SELECTION_PAD * 2;
     const height = (bounds.bottom - bounds.top) * viewport.k + SELECTION_PAD * 2;
-    const showActions = showToolbar && (canGroup || canUngroup || Boolean(onExport));
+    const showActions = showToolbar && (canGroup || canUngroup || canCompare || Boolean(onExport));
 
     return (
         <>
@@ -65,6 +69,7 @@ export function CanvasSelectionToolbar({
                     onMouseDown={(event) => event.stopPropagation()}
                     onPointerDown={(event) => event.stopPropagation()}
                 >
+                    {canCompare && onCompare ? <SelectionAction title={t("canvas.compare.toolbarTitle")} label={t("canvas.compare.toolbar")} icon={<Columns2 className="size-4" />} onClick={onCompare} /> : null}
                     {canGroup ? <SelectionAction title={t("canvas.nodeToolbar.groupTitle")} label={t("canvas.nodeToolbar.group")} icon={<Group className="size-4" />} onClick={onGroup} /> : null}
                     {canUngroup ? <SelectionAction title={t("canvas.nodeToolbar.ungroupTitle")} label={t("canvas.nodeToolbar.ungroup")} icon={<Ungroup className="size-4" />} onClick={onUngroup} /> : null}
                     {onExport ? <SelectionAction title={t("canvas.exportSelectedContent")} label={t("canvas.toolbarExport")} icon={<Download className="size-4" />} onClick={onExport} /> : null}

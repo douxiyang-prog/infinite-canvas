@@ -25,7 +25,7 @@ export function LoginSpaceBackground({ scene }: { scene: SpaceScene }) {
 
     useEffect(() => {
         const surface = orbit.current;
-        if (!surface || !ready) return;
+        if (!surface) return;
         let cancelled = false;
         const load = async () => {
             const { createRingScene } = await import("./ring-scene");
@@ -35,20 +35,24 @@ export function LoginSpaceBackground({ scene }: { scene: SpaceScene }) {
             animation.current = scene;
             scene.draw(elapsed.current);
             surface.hidden = false;
+            setReady(true);
         };
         const lost = () => {
             surface.hidden = true;
             animation.current?.dispose();
             animation.current = null;
+            if (!cancelled) setReady(true);
         };
         surface.addEventListener("webglcontextlost", lost);
-        void load().catch(lost);
+        void load().catch(() => {
+            if (!cancelled) lost();
+        });
         return () => {
             cancelled = true;
             surface.removeEventListener("webglcontextlost", lost);
             lost();
         };
-    }, [scene, ready]);
+    }, [scene]);
 
     useEffect(() => {
         const ctx = canvas.current?.getContext("2d");
@@ -81,8 +85,8 @@ export function LoginSpaceBackground({ scene }: { scene: SpaceScene }) {
     return (
         <>
             <div className="space-backdrop" aria-hidden>
-                <img src={spaceImages[scene]} alt="" fetchPriority="high" onLoad={() => setReady(true)} />
-                <canvas ref={canvas} className={scene === "rings" ? "space-rings" : undefined} width="1672" height="941" />
+                <img src={spaceImages[scene]} alt="" fetchPriority="high" onLoad={scene === "rings" ? undefined : () => setReady(true)} />
+                <canvas ref={canvas} className={scene === "rings" || scene === "rings-classic" ? "space-rings" : undefined} width="1672" height="941" />
                 {scene === "rings" && <canvas ref={orbit} hidden className="space-rings" width="1672" height="941" />}
             </div>
             <div className="absolute bottom-6 left-[5%] flex items-center gap-4 text-white/85">

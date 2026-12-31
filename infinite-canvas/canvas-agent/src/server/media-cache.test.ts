@@ -6,7 +6,22 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { findFfmpeg } from "../cgtw/convert.js";
-import { assCaptionPosition, detectColorMatrix, escapeFfmpegFilterPath, exportArgs, parseFfmpegAudioProbe, parseProbeStreams } from "./media-cache.js";
+import { assCaptionPosition, detectColorMatrix, escapeFfmpegFilterPath, exportArgs, parseFfmpegAudioProbe, parseProbeStreams, reserveVideoOutput } from "./media-cache.js";
+
+test("video output stays in the selected folder and preserves existing files", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "canvas-output-"));
+    try {
+        const original = path.join(dir, "时间线.mp4");
+        fs.writeFileSync(original, "keep");
+        assert.equal(reserveVideoOutput(dir, "时间线.mp4", "mp4"), path.join(dir, "时间线 (1).mp4"));
+        assert.equal(reserveVideoOutput(dir, "时间线", "mp4"), path.join(dir, "时间线 (2).mp4"));
+        assert.equal(fs.readFileSync(original, "utf8"), "keep");
+        assert.equal(path.dirname(reserveVideoOutput(dir, "../test:01", "mov")), dir);
+        assert.equal(reserveVideoOutput(dir, "CON", "mov"), path.join(dir, "_CON.mov"));
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
 
 test("parses ffmpeg audio probe metadata without ffprobe", () => {
     assert.deepEqual(parseFfmpegAudioProbe("Stream #0:0: Video: h264, 25 fps\nStream #0:1: Audio: aac, 48000 Hz, stereo, fltp"), { hasAudio: true, channels: 2, sampleRate: 48000, sourceFps: 25 });
@@ -100,7 +115,9 @@ test("export graph mixes linked audio with speed gain and fades", () => {
     assert.match(text, /afade=t=in:st=0:d=0\.5/);
     assert.match(text, /afade=t=out:st=3\.5:d=0\.5/);
     assert.match(text, /adelay=2000\|2000/);
-    assert.match(text, /amix=inputs=2:duration=longest:normalize=0/);
+    assert.equal(text.match(/apad=whole_dur=5/g)?.length, 2);
+    assert.match(text, /amix=inputs=2:duration=longest,volume=2,atrim=0:5/);
+    assert.doesNotMatch(text, /normalize=/);
     assert.match(text, /-map \[mix\]/);
     assert.match(text, /-c:a aac/);
     assert.doesNotMatch(text, /-an/);
@@ -127,7 +144,8 @@ test("export graph maps a single audio stream without amix", () => {
     );
     const graph = String(args[args.indexOf("-filter_complex") + 1]);
     assert.doesNotMatch(graph, /amix=/);
-    assert.match(graph, /\[a1\]apad=pad_dur=2,atrim=0:2\[mix\]/);
+    assert.match(graph, /apad=whole_dur=2\[a1\]/);
+    assert.match(graph, /\[a1\]atrim=0:2\[mix\]/);
     assert.match(args.join(" "), /-map \[mix\]/);
 });
 
@@ -162,6 +180,35 @@ test("detects the source color matrix the way the browser does", () => {
 });
 
 const ffmpeg = findFfmpeg();
+
+test("mixed export preserves gain before, during and after an overlap", { skip: spawnSync(ffmpeg, ["-version"]).status !== 0 }, () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "canvas-mix-"));
+    try {
+        const run = (args: string[]) => {
+            const result = spawnSync(ffmpeg, args, { windowsHide: true });
+            assert.equal(result.status, 0, String(result.stderr).slice(-800));
+            return result.stdout;
+        };
+        const source = path.join(dir, "tone.wav");
+        run(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1.5", source]);
+        for (const ext of ["mp4", "mov"]) {
+            const out = path.join(dir, "mix." + ext);
+            run(exportArgs([source, source], [
+                { type: "audio", sourceIn: 0, timelineStart: 0, duration: 1.5 },
+                { type: "audio", sourceIn: 0, timelineStart: 0.5, duration: 0.5 },
+            ], 160, 90, 25, 1.5, out));
+            const pcm = run(["-v", "error", "-i", out, "-ac", "1", "-ar", "48000", "-f", "f32le", "-"]);
+            for (const [start, gain] of [[0.2, 1], [0.7, 2], [1.2, 1]]) {
+                let power = 0;
+                for (let i = 0; i < 4800; i++) power += pcm.readFloatLE((start * 48000 + i) * 4) ** 2;
+                const rms = Math.sqrt(power / 4800);
+                assert.ok(Math.abs(rms - gain * 0.125 / Math.SQRT2) < 0.01, `${ext} at ${start}s: ${rms}`);
+            }
+        }
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
 
 test("portrait reframe selects the original left, center and right pixels", { skip: spawnSync(ffmpeg, ["-version"]).status !== 0 }, () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "canvas-reframe-"));

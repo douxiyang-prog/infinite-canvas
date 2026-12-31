@@ -11,23 +11,20 @@ const webDir = dirname(fileURLToPath(import.meta.url));
 const localVersion = readFileSync(resolve(webDir, "../VERSION"), "utf8").trim() || "dev";
 const localChangelog = readFileSync(resolve(webDir, "../CHANGELOG.md"), "utf8");
 
-// Pin the approved installer rather than publishing an arbitrary recent build.
-const installerName = "Canvas-Agent-Manager-Setup-0.3.7-lite-reframe.exe";
-const installerSha256 = "165ce50c9acab5c654200437132a570e4a2f1d4e855282e85e0693f4f1830705";
-const installerSource = resolve(webDir, "../..", installerName);
 const downloads = resolve(webDir, "public/downloads");
-const installer = resolve(downloads, "canvas-agent-latest.exe");
-async function prepareAgentDownload() {
-    const source = existsSync(installerSource) ? installerSource : installer;
+async function prepareDownload(name: string, sha256: string, file = name) {
+    const original = resolve(webDir, "../..", name);
+    const destination = resolve(downloads, file);
+    const source = existsSync(original) ? original : destination;
     if (!existsSync(source)) return null;
     const hash = createHash("sha256");
     for await (const chunk of createReadStream(source)) hash.update(chunk);
-    if (hash.digest("hex") !== installerSha256) throw new Error(`Agent 安装包校验失败：${source}`);
-    if (source !== installer) {
+    if (hash.digest("hex") !== sha256) throw new Error(`下载文件校验失败：${source}`);
+    if (source !== destination) {
         mkdirSync(downloads, { recursive: true });
-        copyFileSync(source, installer);
+        copyFileSync(source, destination);
     }
-    return { name: installerName, size: Math.round(statSync(installer).size / 1e6) };
+    return { name, file, size: Math.round(statSync(destination).size / 1e6) };
 }
 
 // Expose /plugins/index.json with local plugin files from public/plugins.
@@ -72,7 +69,10 @@ export default defineConfig(async () => ({
         },
     },
     define: {
-        __AGENT_DOWNLOAD__: JSON.stringify(await prepareAgentDownload()),
+        __TOOL_DOWNLOADS__: JSON.stringify({
+            agent: await prepareDownload("Canvas-Agent-Manager-Setup-0.3.7-lite-export-folder.exe", "9d78ad243c3f6ebcbe99c65b4508e7d930db92f34b762cc6dd83db47abf3e8af", "canvas-agent-latest.exe"),
+            ffmpeg: await prepareDownload("ffmpeg-9.1-essentials_build.zip", "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"),
+        }),
         __APP_VERSION__: JSON.stringify(localVersion),
         __APP_RELEASES__: JSON.stringify(parseChangelog(localChangelog)),
     },

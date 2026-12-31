@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Empty, Spin } from "antd";
-import { ChevronDown, ChevronRight, Copy, Film, Folder, FolderOpen, Music, Plus, Trash2, Upload } from "lucide-react";
+import { ChevronDown, ChevronRight, Copy, Film, Folder, FolderOpen, Music, Pencil, Plus, Trash2, Upload } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatBytes } from "./utils";
 import type { MediaGroup, ReviewItem } from "./types";
@@ -95,15 +95,18 @@ type Props = {
     copyGroup: (group: MediaGroup) => void;
     deleteGroup: (group: MediaGroup) => void;
     deleteItem: (item: ReviewItem) => void;
+    renameItem: (item: ReviewItem, title: string) => void;
     uploadFor: (item: ReviewItem, file: File) => void;
 };
 
-export function MediaPool({ initialFolder = "", groups, items, currentId, latestSet, uploadingId, onImport, onSelect, onPreview, copyGroup, deleteGroup, deleteItem, uploadFor }: Props) {
+export function MediaPool({ initialFolder = "", groups, items, currentId, latestSet, uploadingId, onImport, onSelect, onPreview, copyGroup, deleteGroup, deleteItem, renameItem, uploadFor }: Props) {
     const { t } = useTranslation();
     const [folder, setFolder] = useState(initialFolder);
     const [shot, setShot] = useState("");
     const [tree, setTree] = useState(true);
     const [size, setSize] = useState(144);
+    const [editingId, setEditingId] = useState("");
+    const [draft, setDraft] = useState("");
     const grid = useRef<HTMLDivElement>(null);
     const folders = useMemo(() => {
         const bins = new Map<string, { group?: MediaGroup; files: ReviewItem[]; shots: Map<string, ReviewItem[]> }>();
@@ -128,10 +131,19 @@ export function MediaPool({ initialFolder = "", groups, items, currentId, latest
         grid.current?.scrollTo(0, 0);
     };
 
+    const startRename = (item: ReviewItem) => {
+        setEditingId(item.id);
+        setDraft(item.title);
+    };
+    const commitRename = (item: ReviewItem) => {
+        renameItem(item, draft);
+        setEditingId("");
+    };
+
     const renderMediaItem = (item: ReviewItem) => (
         <div
             key={item.id}
-            draggable={item.kind === "file" && Boolean(item.url)}
+            draggable={editingId !== item.id && item.kind === "file" && Boolean(item.url)}
             title={item.title}
             className={cn("group relative flex min-w-0 items-end gap-1 rounded p-1 text-xs ring-inset", currentId === item.id ? "bg-amber-500/10 ring-1 ring-amber-500" : "hover:bg-black/5 dark:hover:bg-white/5")}
             onDragStart={(event) => {
@@ -145,23 +157,48 @@ export function MediaPool({ initialFolder = "", groups, items, currentId, latest
                 onSelect(item.id);
             }}
         >
-            <button
-                type="button"
-                className="min-w-0 flex-1 text-left"
-                onClick={() => onSelect(item.id)}
-                onDoubleClick={() => {
-                    if (item.url) onPreview();
-                }}
-            >
-                <Thumbnail key={item.url} item={item} />
-                <div className="truncate text-stone-700 dark:text-stone-200">
-                    {item.kind === "placeholder" ? `${t("editor.rough.notUploaded")} · ${item.shot}` : item.title}
-                    {latestSet.has(item.id) ? <span className="ml-1 rounded bg-amber-500/15 px-1 text-[9px] text-amber-500">{t("editor.latest")}</span> : null}
+            {editingId === item.id ? (
+                <div className="min-w-0 flex-1 text-left">
+                    <Thumbnail key={item.url} item={item} />
+                    <input
+                        autoFocus
+                        value={draft}
+                        onChange={(event) => setDraft(event.target.value)}
+                        onBlur={() => commitRename(item)}
+                        onKeyDown={(event) => {
+                            if (event.key === "Enter") {
+                                event.preventDefault();
+                                event.currentTarget.blur();
+                            } else if (event.key === "Escape") {
+                                event.stopPropagation();
+                                setEditingId("");
+                            }
+                        }}
+                        className="w-full rounded border border-amber-500/60 bg-transparent px-1 py-0.5 text-xs outline-none"
+                    />
+                    <div className="truncate text-[10px] text-stone-400">
+                        {item.importKind === "video" ? t("editor.video") : item.importKind === "audio" ? t("editor.audio") : t("editor.image")} · {formatBytes(item.size)}
+                    </div>
                 </div>
-                <div className="truncate text-[10px] text-stone-400">
-                    {item.kind === "placeholder" ? t("editor.emptyShot") : `${item.importKind === "video" ? t("editor.video") : item.importKind === "audio" ? t("editor.audio") : t("editor.image")} · ${formatBytes(item.size)}`}
-                </div>
-            </button>
+            ) : (
+                <button
+                    type="button"
+                    className="min-w-0 flex-1 text-left"
+                    onClick={() => onSelect(item.id)}
+                    onDoubleClick={() => {
+                        if (item.url) onPreview();
+                    }}
+                >
+                    <Thumbnail key={item.url} item={item} />
+                    <div className="truncate text-stone-700 dark:text-stone-200">
+                        {item.kind === "placeholder" ? `${t("editor.rough.notUploaded")} · ${item.shot}` : item.title}
+                        {latestSet.has(item.id) ? <span className="ml-1 rounded bg-amber-500/15 px-1 text-[9px] text-amber-500">{t("editor.latest")}</span> : null}
+                    </div>
+                    <div className="truncate text-[10px] text-stone-400">
+                        {item.kind === "placeholder" ? t("editor.emptyShot") : `${item.importKind === "video" ? t("editor.video") : item.importKind === "audio" ? t("editor.audio") : t("editor.image")} · ${formatBytes(item.size)}`}
+                    </div>
+                </button>
+            )}
             {item.kind === "placeholder" ? (
                 <label className="shrink-0 cursor-pointer rounded px-1 py-0.5 text-stone-400 hover:bg-black/5 dark:hover:bg-white/10" title={t("editor.uploadTitle")}>
                     {uploadingId === item.id ? <Spin size="small" /> : <Upload className="size-3.5" />}
@@ -176,6 +213,11 @@ export function MediaPool({ initialFolder = "", groups, items, currentId, latest
                         }}
                     />
                 </label>
+            ) : null}
+            {item.kind !== "placeholder" ? (
+                <button type="button" className="absolute right-8 top-1 rounded bg-black/70 p-1 text-white opacity-0 hover:text-amber-300 focus:opacity-100 group-hover:opacity-100" title={t("editor.media.rename")} onClick={() => startRename(item)}>
+                    <Pencil className="size-3.5" />
+                </button>
             ) : null}
             <button type="button" className="absolute right-1 top-1 rounded bg-black/70 p-1 text-white opacity-0 hover:text-red-400 focus:opacity-100 group-hover:opacity-100" title={t("editor.media.delete")} onClick={() => void deleteItem(item)}>
                 <Trash2 className="size-3.5" />

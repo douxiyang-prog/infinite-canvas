@@ -33,7 +33,7 @@ const videoMetadata = new WeakMap<ReviewItem, ReturnType<typeof probeMediaAudio>
 export function probeVideoMetadata(item: ReviewItem) {
     const cached = videoMetadata.get(item);
     if (cached) return cached;
-    const request = probeMediaAudio({ source: item.sourcePath, url: item.url }).then(
+    const request = probeMediaAudio({ source: item.sourcePath, url: item.url, storageKey: item.storageKey || item.proxyStorageKey }).then(
         (metadata) => {
             if (!metadata.sourceFps) videoMetadata.delete(item);
             return metadata;

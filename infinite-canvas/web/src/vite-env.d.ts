@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 
 declare const __APP_VERSION__: string;
-declare const __AGENT_DOWNLOAD__: { name: string; size: number } | null;
+declare const __TOOL_DOWNLOADS__: Record<"agent" | "ffmpeg", { name: string; file: string; size: number } | null>;
 declare const __APP_RELEASES__: import("@/lib/release").ReleaseInfo[];
 
 interface ImportMetaEnv {

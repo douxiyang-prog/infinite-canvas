@@ -1,4 +1,5 @@
 import i18n from "@/i18n";
+import { createPublicFileUrl } from "./files";
 import { useAgentStore } from "@/stores/use-agent-store";
 import type { WaveformData } from "@/pages/editor/waveform-render";
 import type { CaptionBlock, CaptionStyle, ClipColorGrade, ClipTransform } from "@/pages/editor/types";
@@ -40,14 +41,24 @@ export function mediaCacheUrl(key: string) {
     return `${base}/cache/file?${params({ key, token })}`;
 }
 
-export async function probeMediaAudio(input: { source?: string; url?: string }) {
+// The local Agent cannot use the browser's session cookie or resolve relative paths.
+async function agentMediaUrl(url?: string, storageKey?: string) {
+    const file = url?.match(/^\/api\/files\/([^/?#]+)/);
+    const key = storageKey || (file && decodeURIComponent(file[1]));
+    if (!key) return url;
+    const signed = await createPublicFileUrl(key, true);
+    return new URL(signed, window.location.origin).href;
+}
+
+export async function probeMediaAudio(input: { source?: string; url?: string; storageKey?: string }) {
     const { base, token } = agentConnection();
+    const url = await agentMediaUrl(input.url, input.storageKey);
     let response: Response;
     try {
         response = await fetch(`${base}/probe`, {
             method: "POST",
             headers: { "content-type": "application/json", "x-canvas-agent-token": token },
-            body: JSON.stringify(input),
+            body: JSON.stringify({ source: input.source, url }),
         });
     } catch {
         throw new Error("无法连接本机 Canvas Agent，请确认 Canvas Agent Manager 正在运行");
@@ -59,12 +70,13 @@ export async function probeMediaAudio(input: { source?: string; url?: string }) 
 
 export async function fetchMediaWaveform(input: { source?: string; url?: string; key?: string }) {
     const { base, token } = agentConnection();
+    const url = await agentMediaUrl(input.url);
     let response: Response;
     try {
         response = await fetch(`${base}/waveform`, {
             method: "POST",
             headers: { "content-type": "application/json", "x-canvas-agent-token": token },
-            body: JSON.stringify(input),
+            body: JSON.stringify({ ...input, url }),
         });
     } catch {
         throw new Error("无法连接本机 Canvas Agent，请确认 Canvas Agent Manager 正在运行");
@@ -93,13 +105,8 @@ export type TimelineExportClip = {
 };
 export type TimelineExportCaptions = { blocks: CaptionBlock[]; style: CaptionStyle };
 
-export async function exportTimelineVideo(input: { clips: TimelineExportClip[]; captions?: TimelineExportCaptions; width: number; height: number; fps: number; duration: number; format: "mp4" | "mov"; name: string }) {
+export async function exportTimelineVideo(input: { folderId: string; clips: TimelineExportClip[]; captions?: TimelineExportCaptions; width: number; height: number; fps: number; duration: number; format: "mp4" | "mov"; name: string }) {
     const { base, token } = agentConnection();
-    if (input.clips.some((clip) => clip.transform?.fit)) {
-        const config = await fetch(new URL("../config", base + "/"), { headers: { "x-canvas-agent-token": token }, cache: "no-store" });
-        if (!config.ok) throw new Error(`Agent HTTP ${config.status}`);
-        if (!(await config.json()).videoReframe) throw new Error(i18n.t("editor.inspector.reframeUpdate"));
-    }
     let response: Response;
     try {
         response = await fetch(`${base}/export`, {
@@ -111,27 +118,25 @@ export async function exportTimelineVideo(input: { clips: TimelineExportClip[]; 
         throw new Error("无法连接本机 Canvas Agent，请确认 Canvas Agent Manager 正在运行");
     }
 
-    const data = (await response.json().catch(() => null)) as { ok?: boolean; key?: string; bytes?: number; name?: string; error?: string } | null;
-    if (response.status === 404) throw new Error("当前 Canvas Agent 不支持视频导出，请升级 Canvas Agent Manager");
-    if (!response.ok || !data?.ok || !data.key) throw new Error(data?.error || "视频导出失败");
-    return { key: data.key, bytes: data.bytes || 0, name: data.name || input.name };
+    const data = (await response.json().catch(() => null)) as { ok?: boolean; path?: string; error?: string } | null;
+    if (!response.ok || !data?.ok || !data.path) throw new Error(data?.error || i18n.t("editor.exportVideo.failed"));
+    return data.path;
 }
 
-export async function selectAgentProjectDirectory() {
+export async function selectAgentDirectory(purpose: "project" | "export") {
     const { base, token } = agentConnection();
     let response: Response;
     try {
-        response = await fetch(`${base}/project/select-directory`, { method: "POST", headers: { "x-canvas-agent-token": token } });
+        response = await fetch(`${base}/${purpose}/select-directory`, { method: "POST", headers: { "x-canvas-agent-token": token } });
     } catch {
-        throw new Error("无法连接本机 Canvas Agent，请确认 Canvas Agent Manager 正在运行");
+        throw new Error(i18n.t("canvas.videoAgentOffline"));
     }
-    const data = (await response.json().catch(() => null)) as { ok?: boolean; path?: string; cancelled?: boolean; error?: string } | null;
-    if (response.status === 404) throw new Error("当前 Canvas Agent 不支持目录选择，请升级 Canvas Agent Manager");
-    if (!response.ok || !data?.ok) {
-        if (data?.cancelled) return null;
-        throw new Error(data?.error || "选择目录失败");
-    }
-    return data.path || null;
+    const data = (await response.json().catch(() => null)) as { ok?: boolean; path?: string; folderId?: string; cancelled?: boolean; error?: string } | null;
+    if (response.status === 404) throw new Error(i18n.t("editor.exportVideo.updateAgent"));
+    if (data?.cancelled) return null;
+    const selected = purpose === "export" ? data?.folderId : data?.path;
+    if (!response.ok || !data?.ok || !selected) throw new Error(data?.error || i18n.t("editor.exportVideo.folderFailed"));
+    return selected;
 }
 
 export async function writeAgentProjectFile(directory: string, name: string, content: string) {

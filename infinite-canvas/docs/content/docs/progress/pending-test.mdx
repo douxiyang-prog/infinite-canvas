@@ -7,6 +7,32 @@ description: Implemented changes that still need manual verification
 
 The current release needs manual verification in these areas:
 
+- Editor shortcut settings and media rename: in the editor header, verify the 快捷键 button opens the shortcut settings dialog listing grouped Premiere-style shortcuts (Space, I/O, arrows, Ctrl/Cmd+K or S split, Delete, undo/redo, select all, copy/cut/paste, save, export, review versions). Click Edit on an action, press a new combination, and verify it replaces the binding, conflicts are rejected with a message, Reset/Reset all restore defaults, and bindings persist after reload. Verify copy/cut/paste works on selected timeline clips at the playhead with new IDs, linked clips stay linked, locked tracks are skipped, and shortcuts do not fire while typing or inside dialogs. Confirm Ctrl/Cmd+M still opens export and Ctrl/Cmd+S saves. In the media pool, hover an imported media item, click the rename pencil, edit the name, and confirm Enter/blur saves and Escape cancels; invalid empty names should keep the old name, and timeline clip labels should update. Check both languages.
+
+- Video node lighting: hover a video node with content and verify the node toolbar shows 打光 between 编辑 and 前后对比. Clicking it opens Lighting control with the video's current frame as preview; changing light direction, presets, brightness, temperature, softness, and rim light updates both previews without an API request. Confirm should create a new loading video node connected to the source video, call the configured video model with the source video as reference and a video-specific relight prompt, and finish with the relit video. Check that a video model without reference-video support reports its error on the new node, that the original video is unchanged, and that retry keeps the relight prompt without duplicating it. Check both languages.
+
+- AI upscale via MediaKit: add a video-capability model with the `enhance-video-generative` script and an image-capability model with the `tools-sync/enhance-image` script on the same MediaKit channel. Hover a video node with content and verify the toolbar shows AI 超分; the dialog should list video models, offer 720p / 1080p / 2K / 4K (default 1080p), remember the chosen model, and show an estimated cost. Confirming should create a loading child video node connected to the source and finish with a playable upscaled video. On an image node, enable/verify the AI 超分 tool, confirm the dialog lists image models and creates a sharper child image; verify retry regenerates video upscales from the original source video. Check both languages.
+
+- Video depth map: configure a video-capability model with the Volcengine MediaKit depth script, hover a video node with content, and verify the node toolbar shows 深度图 after 打光. The dialog should preview the video, list video models, remember the last chosen model, and show an estimated cost from the node duration. Confirming creates a loading child video node connected to the source and calls the model script with the source video as reference; success stores the returned depth video on the child node, failure shows the error on the child node, and retry regenerates from the original source video without requiring its own video reference. Closing the dialog, deleting the source while open, and canceling a running task should not leave stale dialogs or stuck loading states. Check both languages.
+
+- Image palette extraction: hover an image node and verify the toolbar shows 提取色板. Clicking it opens a dialog with the source preview and color count choices 4, 8, 16, and 32 (default 16); clicking 提取色板 creates a new palette image node connected to the source with no API request. Verify the palette image shows the requested number of swatches (fewer only when the source has fewer distinct colors), each swatch displays its matching uppercase HEX code, and dominant colors come first. Test a transparent PNG, a solid-color image, a large photo, and both languages; check that deleting the source node while the dialog is open closes the dialog without errors.
+
+- Canvas video compare: select two video nodes (not images, audio or text) and verify the Compare button appears in the selection toolbar alongside group and export. Hover a video node with content and verify the node toolbar shows 前后对比 between 编辑 and 替换视频; clicking it opens a picker listing other video nodes with content, and picking one opens the dialog with the hovered node as New (bottom) and the picked node as Old (top). Open the dialog: the first selected node is the Old layer on top, the second is the New layer below. Drag the dissolve slider 0–100% and check the crossfade, switch to wipe mode and drag the divider left and right. Play, pause, step and scrub the shared timeline with two videos of different durations (the shorter one holds its last frame). Swap layers and check the labels follow, then reload the dialog and verify the defaults reset. Check both languages.
+
+- Check connected squares for My Canvas and a rounded square P for CGTW Canvas in the collapsed and expanded sidebar and mobile drawer. Verify light and dark themes, hover, selection and navigation.
+
+- Install the export-folder Agent Manager. Start an MP4 or MOV export and verify the Windows folder dialog opens first. Cancel and check settings remain. Select a folder with a duplicate filename, verify the numbered output and success path, and confirm no browser download. Check both languages and the update prompt with an older Agent.
+
+- Install the audio-mix Agent Manager from Download. On a CGTW workstation and with the FFmpeg 9.1 plugin, export MP4 and MOV with staggered and overlapping audio clips. Compare levels before, during and after overlaps, check fades and confirm the full sequence duration.
+
+- Drag both editor dividers during playback and check picture fit, timeline scroll, zoom and inspector size. Reload, resize the window, hide and reopen the source panel, then double-click each divider to reset independently. Check arrow keys, Enter and both languages.
+
+- Send a known 29.97 fps video from Canvas to the editor. Verify source fps with MOV and proxy, original-only and proxy-only imports, retry after a failed probe, and waveform fallback. Repeat on a LAN without a public base URL.
+
+- Switch Branding between Chinese and English and save Ringed giant (classic). Verify the original image and 2D debris after reloading. Random mode should exclude classic.
+
+- Reload the ringed planet login background on a slow connection. Check that the still matches the first animated frame, then verify pause, reduced motion and fallback without WebGL.
+
 - Reframe a landscape clip in a portrait sequence. Verify drag, zoom, double-click reset, Enter, Escape, undo, independent clip settings and project reload. Compare fill, fit and free framing in the preview and exported video. Older Agents should prompt for an update before exporting reframed clips.
 
 - Check landscape, portrait and square sequences after changing resolution, leaving the editor, reopening a project and exporting MP4, MOV or XML. A legacy 9:16 sequence saved with 1920 × 1080 should reopen at 1080 × 1920.
@@ -17,7 +43,7 @@ The current release needs manual verification in these areas:
 
 - Import local images, audio and video with no CGTW login, project or episode. Verify progress, server confirmation, cancellation and retry after a partial batch failure. Check that a delayed first CGTW project does not clear canvas submissions or local media. Repeat on the external site and check any upload error and status code.
 
-- In the Agent connection panel, download the Windows x64 Lite installer before connecting. Check the saved filename and compare the SHA256 with the published build on both servers.
+- Before connecting an Agent, use Download immediately left of Agent in the main and canvas headers. Check both languages, the Agent Lite installer and FFmpeg 9.1 ZIP filenames and hashes on both servers. Verify the connection panel retains instructions without a download link.
 
 - Open login scene 04 on desktop and mobile. Watch the foreground boulder move past the lower left and check the rotating clouds, ring motion and fixed lighting. Verify pause, tab switching, reduced motion, typing and the original 2D fallback with WebGL disabled.
 

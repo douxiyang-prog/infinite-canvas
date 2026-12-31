@@ -10,10 +10,12 @@ import { useThemeStore } from "@/stores/use-theme-store";
 
 import { formatFrameTimecode, formatTimecode, probeVideoMetadata, readMediaDuration } from "./utils";
 import { clipPreviewVolume, clipSourceFrameAt, clipVideoOpacity } from "./clip-playback";
+import { isShortcutIgnoredTarget, matchShortcut, useEditorShortcutStore, type EditorShortcutActionId } from "./editor-shortcuts";
 import { availableAudioTrack, detachClipLink, linkedAudioClip, linkedClipIds } from "./linked-clips";
 import { audioTrackIds } from "./audio-tracks";
 import { bakeGradeLut, hasColorGrade } from "./color-grade";
 import { ColorGradeInspector } from "./color-grade-inspector";
+import { WorkspaceDivider } from "./workspace-divider";
 import { LutPreview } from "./lut-preview";
 import { centered, frameLayout, panFrame } from "./reframe";
 import type { ClipTransform } from "./types";
@@ -194,6 +196,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
     const lockedTracksRef = useRef(lockedTracks);
     lockedTracksRef.current = lockedTracks;
     const clipsRef = useRef(clips);
+    const clipboardRef = useRef<TimelineClip[]>([]);
     const extraTracksRef = useRef(extraTracks);
     extraTracksRef.current = extraTracks;
     type TimelineSnapshot = { clips: TimelineClip[]; extraTracks: Set<"V2" | "V3"> };
@@ -1556,50 +1559,114 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         return best;
     };
 
+    const shortcutKeys = useEditorShortcutStore((state) => state.keys);
+
+    const jumpToEditPoint = (direction: -1 | 1) => {
+        const points = new Set<number>();
+        clipsRef.current.forEach((clip) => {
+            points.add(Math.round(clip.start));
+            points.add(Math.round(clip.start + clip.duration));
+        });
+        const current = Math.round(playheadRef.current);
+        const candidates = [...points].filter((point) => (direction > 0 ? point > current : point < current)).sort((a, b) => a - b);
+        if (!candidates.length) return;
+        seek(direction > 0 ? candidates[0] : candidates[candidates.length - 1]);
+    };
+
+    const copySelectedClips = () => {
+        const selected = clipsRef.current.filter((clip) => selectedClipIds.has(clip.id));
+        if (!selected.length) return false;
+        clipboardRef.current = selected.map((clip) => JSON.parse(JSON.stringify(clip)) as TimelineClip);
+        return true;
+    };
+
+    const pasteClipsAtPlayhead = () => {
+        const source = clipboardRef.current;
+        if (!source.length) return;
+        const at = Math.round(playheadRef.current);
+        const origin = Math.min(...source.map((clip) => clip.start));
+        const linkIds = new Map<string, string>();
+        const pasted = source
+            .filter((clip) => !lockedTracks.has(clip.track))
+            .map((clip) => {
+                let linkId = clip.linkId;
+                if (linkId) {
+                    if (!linkIds.has(linkId)) linkIds.set(linkId, nanoid());
+                    linkId = linkIds.get(linkId);
+                }
+                return { ...(JSON.parse(JSON.stringify(clip)) as TimelineClip), id: nanoid(), start: at + (clip.start - origin), linkId };
+            });
+        if (!pasted.length) {
+            message.warning(t("editor.rough.trackLocked"));
+            return;
+        }
+        commitClips((previous) => [...previous, ...pasted]);
+        setExtraTracks((previous) => {
+            const next = new Set(previous);
+            pasted.forEach((clip) => {
+                if (clip.track === "V2" || clip.track === "V3") next.add(clip.track);
+            });
+            return next;
+        });
+        setSelectedTrack(null);
+        setSelectedClipIds(new Set(pasted.map((clip) => clip.id)));
+        setPrimaryClipId(pasted[0].id);
+    };
+
     useEffect(() => {
         const onKey = (event: KeyboardEvent) => {
-            if (!active || event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
-            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
-                event.preventDefault();
-                if (event.shiftKey) redo();
-                else undo();
-                return;
-            }
-            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "y") {
+            if (!active || isShortcutIgnoredTarget(event.target)) return;
+            const matches = (action: EditorShortcutActionId) => matchShortcut(event, shortcutKeys[action]);
+            if (matches("redo")) {
                 event.preventDefault();
                 redo();
                 return;
             }
-            if (mode === "review" && (event.key === "n" || event.key === "p")) {
+            if (matches("undo")) {
+                event.preventDefault();
+                undo();
+                return;
+            }
+            if (mode === "review" && (matches("prevVersion") || matches("nextVersion"))) {
                 event.preventDefault();
                 const clip = activeClip;
                 const current = clip ? itemById.get(clip.itemId) : null;
                 if (current) {
                     const versions = items.filter((item) => item.kind === "file" && item.shot === current.shot).sort((a, b) => (b.version ?? 0) - (a.version ?? 0));
                     const index = versions.findIndex((item) => item.id === current.id);
+                    const direction = matches("nextVersion") ? 1 : -1;
                     if (index >= 0) {
-                        const next = versions[Math.max(0, Math.min(versions.length - 1, index + (event.key === "n" ? 1 : -1)))];
+                        const next = versions[Math.max(0, Math.min(versions.length - 1, index + direction))];
                         if (next) onSelectItem(next.id);
                     }
                 }
                 return;
             }
-            if (event.key === "i" || event.key === "I") {
+            if (matches("markIn")) {
                 event.preventDefault();
                 markIn();
-            } else if (event.key === "o" || event.key === "O") {
+            } else if (matches("markOut")) {
                 event.preventDefault();
                 markOut();
-            } else if (event.code === "Space") {
+            } else if (matches("playPause")) {
                 event.preventDefault();
                 toggle();
-            } else if (editable && (event.key === "s" || event.key === "S")) {
+            } else if (editable && matches("split")) {
                 event.preventDefault();
                 split();
-            } else if (editable && (event.key === "Delete" || event.key === "Backspace")) {
+            } else if (editable && matches("deleteSelection")) {
                 event.preventDefault();
                 remove();
-            } else if (editable && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
+            } else if (editable && matches("copy")) {
+                event.preventDefault();
+                copySelectedClips();
+            } else if (editable && matches("cut")) {
+                event.preventDefault();
+                if (copySelectedClips()) remove();
+            } else if (editable && matches("paste")) {
+                event.preventDefault();
+                pasteClipsAtPlayhead();
+            } else if (editable && matches("selectAll")) {
                 event.preventDefault();
                 if (selectedCaptionIds.size) {
                     const ids = new Set(captions.map((caption) => caption.id));
@@ -1611,20 +1678,33 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                     setSelectedClipIds(new Set(clipsRef.current.map((clip) => clip.id)));
                     setPrimaryClipId(clipsRef.current[0]?.id ?? "");
                 }
-            } else if (event.key === "Escape") {
+            } else if (matches("clearSelection")) {
+                event.preventDefault();
                 if (editable && !monitorHidden && monitor === "source") return onMonitorChange("pool");
                 clearSelection();
-            } else if (event.key === "ArrowLeft") {
+            } else if (matches("prevFrame")) {
                 event.preventDefault();
                 step(-1);
-            } else if (event.key === "ArrowRight") {
+            } else if (matches("nextFrame")) {
                 event.preventDefault();
                 step(1);
+            } else if (matches("prevEdit")) {
+                event.preventDefault();
+                jumpToEditPoint(-1);
+            } else if (matches("nextEdit")) {
+                event.preventDefault();
+                jumpToEditPoint(1);
+            } else if (matches("goStart")) {
+                event.preventDefault();
+                seek(0);
+            } else if (matches("goEnd")) {
+                event.preventDefault();
+                seek(totalFramesRef.current);
             }
         };
         window.addEventListener("keydown", onKey);
         return () => window.removeEventListener("keydown", onKey);
-    }, [monitor, monitorHidden, onMonitorChange, active, playing, selectedClipIds, selectedClip, selectedTrack, clips, mode, activeClip, items, itemById, editable, onSelectItem, historyVersion, inFrame, outFrame]);
+    }, [monitor, monitorHidden, onMonitorChange, active, playing, selectedClipIds, selectedClip, selectedTrack, clips, mode, activeClip, items, itemById, editable, onSelectItem, historyVersion, inFrame, outFrame, shortcutKeys, captions]);
 
     const secondWidth = pxPerFrame * fps;
     const desiredLabelWidth = 86;
@@ -1641,7 +1721,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
         <div className="editor-stage flex min-h-0 flex-1 select-none flex-col">
             <div className="flex min-h-0 flex-1">
                 {editable && (
-                    <div className={cn("min-w-0 flex-1 flex-col border-r border-stone-500/25", monitorHidden ? "hidden" : "flex")}>
+                    <div className={cn("editor-source-panel min-w-0 shrink-0 flex-col overflow-hidden border-r border-stone-500/25", monitorHidden ? "hidden" : "flex")}>
                         <div className="editor-monitor-header flex h-8 shrink-0 items-center gap-2 overflow-x-auto border-b px-2 text-[11px]">
                             {(["pool", "source"] as const).map((view) => (
                                 <button key={view} type="button" aria-pressed={monitor === view}
@@ -1703,6 +1783,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
                         )}
                     </div>
                 )}
+                {editable && !monitorHidden && <WorkspaceDivider panel="monitor" />}
                 <div className="flex min-w-0 flex-1 flex-col">
                     <div className="editor-monitor-header flex h-8 shrink-0 items-center gap-2 border-b px-3 text-[11px]">
                         {editable && monitorHidden && <button type="button" className="flex shrink-0 items-center gap-1" title={t("editor.pool.show")} onClick={onToggleMonitor}><PanelLeftOpen className="size-4" />{t("editor.tabs.media")}</button>}
@@ -1782,6 +1863,7 @@ export const RoughCut = forwardRef<RoughCutHandle, RoughCutProps>(function Rough
 
             <TransportBar playhead={playhead} playing={playing} totalFrames={totalFrames} fps={fps} onSeek={seek} onStep={step} onToggle={toggle} />
 
+            {!timelineHidden && <WorkspaceDivider panel="timeline" />}
             {timelineHidden && mode === "color" ? (
                 <div className="editor-color-bottom-panel">
                     <ColorGradeInspector

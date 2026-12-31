@@ -84,8 +84,8 @@ export async function uploadCanvasFile(input: Blob, options: { area?: FileArea; 
     return data as StoredServerFile;
 }
 
-export async function createPublicFileUrl(storageKey: string) {
-    const response = await fetch(`/api/files/public-url?storageKey=${encodeURIComponent(storageKey)}`, { credentials: "same-origin", cache: "no-store" });
+export async function createPublicFileUrl(storageKey: string, relative = false) {
+    const response = await fetch(`/api/files/public-url?storageKey=${encodeURIComponent(storageKey)}${relative ? "&relative=1" : ""}`, { credentials: "same-origin", cache: "no-store" });
     const data = (await response.json().catch(() => null)) as { url?: string; error?: string } | null;
     if (!response.ok || !data?.url) throw new Error(data?.error || i18n.t("common.publicFileUrlFailed", { status: response.status }));
     return data.url;

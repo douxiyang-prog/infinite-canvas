@@ -143,6 +143,6 @@ export function drawSpace(ctx: Surface, scene: SpaceScene, time: number) {
     ctx.globalCompositeOperation = "lighter";
     if (scene === "sunrise") sunrise(ctx, time);
     else if (scene === "aurora") aurora(ctx, time);
-    else orbit(ctx, time, scene === "rings");
+    else orbit(ctx, time, scene === "rings" || scene === "rings-classic");
     ctx.restore();
 }

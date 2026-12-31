@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { App, Button, Input, Segmented, Select, Tooltip } from "antd";
 import copyToClipboard from "copy-to-clipboard";
-import { Copy, Download, KeyRound, Link2, PlugZap } from "lucide-react";
+import { Copy, KeyRound, Link2, PlugZap } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { canvasThemes } from "@/lib/canvas-theme";
@@ -399,20 +399,6 @@ export function AgentConnectView({
                                     <div className="mt-1 text-xs leading-5" style={{ color: theme.node.muted }}>
                                         {step.text}
                                     </div>
-                                    {index === 0 && __AGENT_DOWNLOAD__ && (
-                                        <a
-                                            className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border px-3 py-2.5 transition-colors hover:bg-current/5"
-                                            style={{ borderColor: theme.node.stroke, color: theme.node.text }}
-                                            href={`${import.meta.env.BASE_URL}downloads/canvas-agent-latest.exe`}
-                                            download={__AGENT_DOWNLOAD__.name}
-                                        >
-                                            <Download className="size-4 shrink-0" aria-hidden />
-                                            <span className="text-sm font-medium">{t("agent.connect.downloadLatest")}</span>
-                                            <span className="text-xs" style={{ color: theme.node.muted }}>
-                                                {t("agent.connect.downloadEdition", { size: __AGENT_DOWNLOAD__.size })}
-                                            </span>
-                                        </a>
-                                    )}
                                     {command ? (
                                         <div className="mt-2 flex items-center gap-2 rounded-md border bg-transparent px-2 py-1.5" style={{ borderColor: theme.node.stroke, color: theme.node.text }}>
                                             <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap text-[11px] leading-5">{command}</code>

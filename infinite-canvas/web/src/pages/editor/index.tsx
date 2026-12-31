@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { useQuery } from "@tanstack/react-query";
 import { App, Button, Dropdown, Empty, Input, Modal, Progress, Segmented, Select, Spin } from "antd";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, ChevronRight, Copy, Download, FolderOpen, MonitorPlay, PanelBottomClose, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Pencil, Plus, RefreshCw, Save, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, Copy, Download, FolderOpen, Keyboard, MonitorPlay, PanelBottomClose, PanelBottomOpen, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, Pencil, Plus, RefreshCw, Save, Trash2 } from "lucide-react";
 import { nanoid } from "nanoid";
 
 import { CgtwConnect, CGTW_SESSION_KEY } from "@/components/cgtw/cgtw-connect";
@@ -12,7 +12,7 @@ import { fetchCgtwFacets, fetchCgtwFiles, fetchCgtwProjects, fetchCgtwSession, c
 import { canvasFileUrl } from "@/services/api/files";
 import { clearAgentMediaCache, getAgentMediaCacheConfig, setAgentMediaCacheDirectory } from "@/services/api/media-cache";
 import { completeEditorAgentCommand, fetchEditorAgentCommands, heartbeatEditorAgent, registerEditorAgent, unregisterEditorAgent, updateEditorAgentState, type EditorAgentCommand } from "@/services/api/editor-agent";
-import { selectAgentProjectDirectory, selectAgentProjectSaveFile, writeAgentProjectFile } from "@/services/api/media-cache";
+import { selectAgentDirectory, selectAgentProjectSaveFile, writeAgentProjectFile } from "@/services/api/media-cache";
 import { uploadMediaFile } from "@/services/file-storage";
 import { useAgentStore } from "@/stores/use-agent-store";
 import { useEditorSessionStore } from "@/stores/use-editor-session-store";
@@ -30,6 +30,8 @@ import { buildFcpXml, parseFcpXml } from "./fcp-xml";
 import { openXmlFile, saveXmlFile } from "./fcp-io";
 import { chooseProjectDirectory, decodeProjectFile, encodeProjectFile, openProjectFile, PROJECT_FILE_EXTENSION, saveProjectFile, saveProjectToDirectory, type ProjectDirectoryHandle, type ProjectFileHandle } from "./project-file";
 import { ExportVideoDialog } from "./export-video-dialog";
+import { EditorShortcutDialog } from "./editor-shortcut-dialog";
+import { isShortcutIgnoredTarget, matchShortcut, useEditorShortcutStore } from "./editor-shortcuts";
 import { ratioFor, sequenceResolution, type SequenceResolution } from "./sequence-format";
 import { ManualImportDialog } from "./manual-import-dialog";
 import { ProjectFileDialog } from "./project-file-dialog";
@@ -114,6 +116,8 @@ export default function EditorPage() {
     const [projectNameValue, setProjectNameValue] = useState("");
     const [fileDialogOpen, setFileDialogOpen] = useState(false);
     const [exportOpen, setExportOpen] = useState(false);
+    const [shortcutSettingsOpen, setShortcutSettingsOpen] = useState(false);
+    const shortcutKeys = useEditorShortcutStore((state) => state.keys);
     const [reframing, setReframing] = useState(false);
     const [projectFileName, setProjectFileName] = useState("");
     const [projectDirectoryName, setProjectDirectoryName] = useState("");
@@ -1065,7 +1069,7 @@ export default function EditorPage() {
                 directory = await chooseProjectDirectory();
             } catch (error) {
                 if (!(error instanceof Error) || error.message !== "directory-picker-unavailable") throw error;
-                const selectedPath = await selectAgentProjectDirectory();
+                const selectedPath = await selectAgentDirectory("project");
                 if (!selectedPath) return;
                 projectDirectoryRef.current = null;
                 setProjectDirectoryPath(selectedPath);
@@ -1109,7 +1113,7 @@ export default function EditorPage() {
     }, [rightTab, agentUrl, agentToken, message, t]);
 
     const chooseCacheDirectory = async () => {
-        const selected = await selectAgentProjectDirectory();
+        const selected = await selectAgentDirectory("project");
         if (selected) setCacheDirectory(selected);
     };
 
@@ -1315,14 +1319,25 @@ export default function EditorPage() {
 
     useEffect(() => {
         const handler = (event: KeyboardEvent) => {
-            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
-                event.preventDefault();
-                void saveLocalRef.current();
-            }
+            if (!matchShortcut(event, shortcutKeys.save)) return;
+            event.preventDefault();
+            void saveLocalRef.current();
         };
         window.addEventListener("keydown", handler);
         return () => window.removeEventListener("keydown", handler);
-    }, []);
+    }, [shortcutKeys]);
+
+    useEffect(() => {
+        const handler = (event: KeyboardEvent) => {
+            if (isShortcutIgnoredTarget(event.target)) return;
+            if (!matchShortcut(event, shortcutKeys.exportVideo)) return;
+            if (!project || reframing || exportOpen) return;
+            event.preventDefault();
+            setExportOpen(true);
+        };
+        window.addEventListener("keydown", handler);
+        return () => window.removeEventListener("keydown", handler);
+    }, [project, reframing, exportOpen, shortcutKeys]);
 
     const forgetDeletedItems = (removed: Set<string>) => {
         if (removed.has(replaceItemId)) setReplaceItemId("");
@@ -1335,6 +1350,12 @@ export default function EditorPage() {
         setItems((previous) => previous.filter((entry) => entry.id !== item.id));
         setMediaGroups((previous) => previous.map((group) => (group.itemIds.includes(item.id) ? { ...group, itemIds: group.itemIds.filter((id) => id !== item.id) } : group)));
         forgetDeletedItems(new Set([item.id]));
+    };
+
+    const renameItem = (item: ReviewItem, title: string) => {
+        const next = title.trim();
+        if (!next || next === item.title) return;
+        setItems((previous) => previous.map((entry) => (entry.id === item.id ? { ...entry, title: next } : entry)));
     };
 
     const deleteGroup = async (group: MediaGroup) => {
@@ -1658,6 +1679,9 @@ export default function EditorPage() {
                 ) : null}
                 <button type="button" className="editor-header-button editor-header-button-primary" disabled={!project || reframing} title={reframing ? t("editor.inspector.reframeHint") : undefined} onClick={() => setExportOpen(true)}>
                     <Download className="size-3.5" /> {t("editor.exportVideo.button")}
+                </button>
+                <button type="button" className="editor-header-button" title={t("editor.shortcuts.title")} onClick={() => setShortcutSettingsOpen(true)}>
+                    <Keyboard className="size-3.5" /> {t("editor.shortcuts.button")}
                 </button>
                 <button type="button" className="editor-header-button" disabled={!current} onClick={() => setSubmitOpen(true)}>
                     {t("editor.header.submit")}
@@ -2041,7 +2065,7 @@ export default function EditorPage() {
                             <MediaPool key={JSON.stringify([project?.id, poolRevision])} initialFolder={poolFolder} items={items} groups={mediaGroups} currentId={currentId} latestSet={latestSet}
                                 uploadingId={uploadingId} onSelect={setCurrentId} onPreview={() => setMonitor("source")}
                                 onImport={() => setManualOpen(true)} copyGroup={copyGroup} deleteGroup={deleteGroup}
-                                deleteItem={deleteItem} uploadFor={uploadFor} />
+                                deleteItem={deleteItem} renameItem={renameItem} uploadFor={uploadFor} />
                         }
                         mode={mode}
                         timelineHidden={mode === "color" && timelineHidden}
@@ -2304,6 +2328,7 @@ export default function EditorPage() {
                 captions={captions}
                 captionStyle={captionStyle}
             />
+            <EditorShortcutDialog open={shortcutSettingsOpen} onClose={() => setShortcutSettingsOpen(false)} />
             <ProjectFileDialog
                 open={fileDialogOpen}
                 onClose={() => setFileDialogOpen(false)}

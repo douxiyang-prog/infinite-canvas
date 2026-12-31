@@ -210,7 +210,7 @@ export function buildRelightLabel(params: CanvasImageRelightParams) {
     });
 }
 
-export function buildRelightPrompt(params: CanvasImageRelightParams) {
+export function buildRelightPrompt(params: CanvasImageRelightParams, media: "image" | "video" = "image") {
     const horizontal = params.lightX < -0.18 ? "left" : params.lightX > 0.18 ? "right" : "center";
     const vertical = params.lightY < -0.18 ? "bottom" : params.lightY > 0.18 ? "top" : "middle";
     const depth = params.lightZ < -0.2 ? "back" : params.lightZ > 0.2 ? "front" : "center";
@@ -220,7 +220,7 @@ export function buildRelightPrompt(params: CanvasImageRelightParams) {
         params.lightZ < -0.2 ? i18n.t("canvas.generation.relightCueBack") : params.lightZ > 0.2 ? i18n.t("canvas.generation.relightCueFront") : "",
     ].filter(Boolean);
     const lightingCue = cues.length ? cues.join(" ") : i18n.t("canvas.generation.relightCueLevel");
-    return i18n.t("canvas.generation.relightPrompt", {
+    return i18n.t(media === "video" ? "canvas.generation.relightVideoPrompt" : "canvas.generation.relightPrompt", {
         lightPosition: i18n.t("canvas.generation.relightPositionNatural", {
             horizontal: i18n.t(`canvas.generation.relightHorizontal_${horizontal}`),
             vertical: i18n.t(`canvas.generation.relightVertical_${vertical}`),
@@ -236,7 +236,8 @@ export function buildRelightPrompt(params: CanvasImageRelightParams) {
 
 export function appendRelightPrompt(prompt: string, params?: CanvasImageRelightParams, promptOverride?: string) {
     const lighting = promptOverride?.trim() || (params ? buildRelightPrompt(params) : "");
-    return lighting && !prompt.includes("Use the reference image as the only source and relight it.") ? `${prompt.trim()}\n\n${lighting}` : prompt;
+    const alreadyRelit = prompt.includes("Use the reference image as the only source and relight it.") || prompt.includes("Use the reference video as the only source and relight it.");
+    return lighting && !alreadyRelit ? `${prompt.trim()}\n\n${lighting}` : prompt;
 }
 
 function relightDirectionKey(params: CanvasImageRelightParams) {

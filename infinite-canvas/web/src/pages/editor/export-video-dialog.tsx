@@ -1,13 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { Alert, App, Button, InputNumber, Modal, Segmented, Select, Spin } from "antd";
-import { Download } from "lucide-react";
+import { FolderOutput } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { createPublicFileUrl } from "@/services/api/files";
-import { exportTimelineVideo, mediaCacheUrl, type TimelineExportClip } from "@/services/api/media-cache";
+import { exportTimelineVideo, selectAgentDirectory, type TimelineExportClip } from "@/services/api/media-cache";
 
 import { exportColorGrade } from "./color-grade";
-import { saveBlobFile } from "./project-file";
 import { ratioFor, resolutionOptions, sequenceResolution, type SequenceResolution } from "./sequence-format";
 import { isAudioTrackId, type CaptionBlock, type CaptionStyle, type ReviewItem, type TimelineClip } from "./types";
 
@@ -81,8 +80,11 @@ export function ExportVideoDialog({
         }
         setBusy(true);
         setError("");
-        setProgress(t("editor.exportVideo.preparing"));
+        setProgress(t("editor.exportVideo.selectFolder"));
         try {
+            const folderId = await selectAgentDirectory("export");
+            if (!folderId) return;
+            setProgress(t("editor.exportVideo.preparing"));
             const itemById = new Map(items.map((item) => [item.id, item]));
             const selected = clips
                 .filter((clip) => {
@@ -140,7 +142,8 @@ export function ExportVideoDialog({
             if (!exportClips.length) throw new Error(t("editor.exportVideo.noMedia"));
             const [width, height] = sequenceResolution(ratio, resolution).split("x").map(Number);
             setProgress(t("editor.exportVideo.exporting"));
-            const output = await exportTimelineVideo({
+            const path = await exportTimelineVideo({
+                folderId,
                 clips: exportClips,
                 width,
                 height,
@@ -150,16 +153,8 @@ export function ExportVideoDialog({
                 name: title,
                 captions: captions?.length && captionStyle ? { blocks: captions, style: captionStyle } : undefined,
             });
-            setProgress(t("editor.exportVideo.saving"));
-            const response = await fetch(mediaCacheUrl(output.key));
-            if (!response.ok) throw new Error(t("editor.exportVideo.failed"));
-            const blob = await response.blob();
-            const safeTitle = title.replace(/[\\/:*?"<>|]/g, "_");
-            const saved = await saveBlobFile(blob, `${safeTitle}.${format}`, `.${format}`, format === "mp4" ? "video/mp4" : "video/quicktime", format === "mp4" ? "MP4 Video" : "MOV Video");
-            if (saved) {
-                message.success(t("editor.exportVideo.success"));
-                onClose();
-            }
+            message.success(t("editor.exportVideo.success", { path }), 6);
+            onClose();
         } catch (failure) {
             setError(failure instanceof Error ? failure.message : t("editor.exportVideo.failed"));
         } finally {
@@ -227,7 +222,7 @@ export function ExportVideoDialog({
                         {progress}
                     </div>
                 ) : null}
-                <Button block type="primary" icon={<Download className="size-4" />} disabled={busy || !clips.length} onClick={() => void exportVideo()}>
+                <Button block type="primary" icon={<FolderOutput className="size-4" />} disabled={busy || !clips.length} onClick={() => void exportVideo()}>
                     {t("editor.exportVideo.start")}
                 </Button>
             </div>

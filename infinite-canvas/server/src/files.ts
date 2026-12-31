@@ -250,11 +250,11 @@ function publicFileSignature(
 export async function createPublicFileUrl(
   userId: number,
   storageKey: string,
-  _request: Request,
+  relative = false,
 ) {
   if (!STORAGE_KEY.test(storageKey))
     throw new HttpError(400, "storageKey 格式不正确");
-  if (!config.publicBaseUrl)
+  if (!relative && !config.publicBaseUrl)
     throw new HttpError(
       503,
       "参考视频需要配置 CANVAS_PUBLIC_BASE_URL 为花生壳公网地址",
@@ -270,7 +270,7 @@ export async function createPublicFileUrl(
   if (!rows[0]) throw new HttpError(404, "文件不存在");
   const expiresAt = Math.floor(Date.now() / 1000) + config.publicFileTtlSeconds;
   const signature = publicFileSignature(userId, storageKey, expiresAt);
-  return `${config.publicBaseUrl}/api/public/files/${encodeURIComponent(storageKey)}?token=v1.${userId}.${expiresAt}.${signature}`;
+  return `${relative ? "" : config.publicBaseUrl}/api/public/files/${encodeURIComponent(storageKey)}?token=v1.${userId}.${expiresAt}.${signature}`;
 }
 
 function publicFileUser(storageKey: string, token: string) {

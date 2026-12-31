@@ -114,6 +114,8 @@ export type CanvasNodeMetadata = {
     videoElapsedMs?: number;
     groupId?: string;
     interactive?: boolean; // Plugin node interaction/move state; see CanvasNodeDefinition.interactionToggle.
+    taskType?: "depth" | "enhance";
+    sourceNodeId?: string;
 };
 
 export type CanvasNodeData = {

@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
-import { Brush, Camera, Copy, FileText, Grid2x2, Layers, Lock, LockOpen, Maximize2, Scissors, Sparkles, Spotlight, Upload, ZoomIn } from "lucide-react";
+import { Brush, Camera, Copy, FileText, Grid2x2, Layers, Lock, LockOpen, Maximize2, Palette, Scissors, Sparkles, Spotlight, Upload, ZoomIn } from "lucide-react";
 
 import type { CanvasNodeData } from "@/types/canvas";
 import i18n from "@/i18n";
 
-export type ImageNodeActionToolId = "copyPrompt" | "reversePrompt" | "replace" | "resize" | "maskEdit" | "crop" | "relight" | "split" | "layerDecomposition" | "upscale" | "superResolve" | "angle" | "view";
+export type ImageNodeActionToolId = "copyPrompt" | "reversePrompt" | "replace" | "resize" | "maskEdit" | "crop" | "relight" | "palette" | "split" | "layerDecomposition" | "upscale" | "superResolve" | "angle" | "view";
 export type ImageQuickToolId = "info" | "delete" | "saveAsset" | "download" | ImageNodeActionToolId;
 
 export type ImageToolHandlers = {
@@ -13,6 +13,7 @@ export type ImageToolHandlers = {
     onMaskEdit: (node: CanvasNodeData) => void;
     onCrop: (node: CanvasNodeData) => void;
     onRelight: (node: CanvasNodeData) => void;
+    onPalette: (node: CanvasNodeData) => void;
     onSplit: (node: CanvasNodeData) => void;
     onLayerDecomposition: (node: CanvasNodeData) => void;
     onUpscale: (node: CanvasNodeData) => void;
@@ -38,7 +39,7 @@ export type ImageQuickToolsConfig = {
     showLabels: boolean;
 };
 
-export const IMAGE_QUICK_TOOLS_STORAGE_KEY = "canvas-image-quick-tools-v9";
+export const IMAGE_QUICK_TOOLS_STORAGE_KEY = "canvas-image-quick-tools-v11";
 
 const defaultBaseToolIds: ImageQuickToolId[] = ["info", "delete", "saveAsset", "download"];
 
@@ -101,6 +102,14 @@ export const imageToolDefinitions: ImageToolDefinition[] = [
         run: (node, handlers) => handlers.onRelight(node),
     },
     {
+        id: "palette",
+        defaultVisible: true,
+        label: () => i18n.t("canvas.imageTools.palette"),
+        title: () => i18n.t("canvas.imageTools.paletteTitle"),
+        icon: () => <Palette className="size-4" />,
+        run: (node, handlers) => handlers.onPalette(node),
+    },
+    {
         id: "split",
         defaultVisible: true,
         label: () => i18n.t("canvas.imageTools.split"),
@@ -126,7 +135,7 @@ export const imageToolDefinitions: ImageToolDefinition[] = [
     },
     {
         id: "superResolve",
-        defaultVisible: false,
+        defaultVisible: true,
         label: () => i18n.t("canvas.imageTools.superResolve"),
         title: () => i18n.t("canvas.imageTools.superResolveTitle"),
         icon: () => <Sparkles className="size-4" />,

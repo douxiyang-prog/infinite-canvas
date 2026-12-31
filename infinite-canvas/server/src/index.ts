@@ -338,7 +338,7 @@ async function handleApi(request: Request, url: URL) {
     const user = await requireUser(request);
     const storageKey = url.searchParams.get("storageKey")?.trim() || "";
     return json({
-      url: await createPublicFileUrl(user.id, storageKey, request),
+      url: await createPublicFileUrl(user.id, storageKey, url.searchParams.get("relative") === "1"),
     });
   }
 

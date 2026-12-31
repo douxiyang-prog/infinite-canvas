@@ -330,6 +330,19 @@
         opacity: 0.38;
     }
 
+    .editor-shortcut {
+        display: inline-flex;
+        height: 16px;
+        align-items: center;
+        border: 1px solid currentColor;
+        border-radius: 4px;
+        padding: 0 4px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 10px;
+        line-height: 1;
+        opacity: 0.78;
+    }
+
     .editor-stage {
         background: var(--editor-bg);
     }
@@ -411,9 +424,41 @@
         color: var(--editor-text-faint);
     }
 
+    .editor-source-panel {
+        width: clamp(min(220px, 40%), var(--editor-monitor-size, 50%), max(50%, 100% - 280px));
+    }
+
+    .editor-workspace-divider {
+        position: relative;
+        z-index: 10;
+        flex: 0 0 8px;
+        touch-action: none;
+    }
+
+    .editor-workspace-divider[aria-orientation="horizontal"] {
+        margin-block: -4px;
+        cursor: row-resize;
+    }
+
+    .editor-workspace-divider[aria-orientation="vertical"] {
+        margin-inline: -4px;
+        cursor: col-resize;
+    }
+
+    .editor-workspace-divider:is(:hover, :active, :focus-visible)::after {
+        content: "";
+        position: absolute;
+        inset: 3px 0;
+        background: var(--editor-accent);
+    }
+
+    .editor-workspace-divider[aria-orientation="vertical"]::after {
+        inset: 0 3px;
+    }
+
     .editor-timeline-panel {
         display: flex;
-        height: 20rem;
+        height: clamp(min(144px, 40%), var(--editor-timeline-size, 20rem), max(45%, 100% - 208px));
         flex-shrink: 0;
         flex-direction: column;
         border-top: 1px solid var(--editor-stroke);

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { App, Modal, Segmented, Tooltip } from "antd";
-import { Download, Ellipsis, FolderPlus, Image as ImageIcon, Info, MessageSquare, Minus, Music2, Plus, RefreshCw, Settings2, Trash2, Ungroup, Upload, Video } from "lucide-react";
+import { Columns2, Download, Ellipsis, FolderPlus, Image as ImageIcon, Info, MessageSquare, Minus, Music2, Plus, RefreshCw, Scan, Settings2, Sparkles, Spotlight, Trash2, Ungroup, Upload, Video } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { canvasThemes } from "@/lib/canvas-theme";
@@ -22,6 +22,8 @@ type CanvasNodeHoverToolbarProps = {
     onDecreaseFont: (node: CanvasNodeData) => void;
     onIncreaseFont: (node: CanvasNodeData) => void;
     onToggleDialog: (node: CanvasNodeData) => void;
+    onCompare: (node: CanvasNodeData) => void;
+    onDepth: (node: CanvasNodeData) => void;
     onGenerateImage: (node: CanvasNodeData) => void;
     onUpload: (node: CanvasNodeData) => void;
     onDownload: (node: CanvasNodeData) => void;
@@ -30,6 +32,7 @@ type CanvasNodeHoverToolbarProps = {
     onMaskEdit: (node: CanvasNodeData) => void;
     onCrop: (node: CanvasNodeData) => void;
     onRelight: (node: CanvasNodeData) => void;
+    onPalette: (node: CanvasNodeData) => void;
     onSplit: (node: CanvasNodeData) => void;
     onLayerDecomposition: (node: CanvasNodeData) => void;
     onUpscale: (node: CanvasNodeData) => void;
@@ -63,6 +66,8 @@ export function CanvasNodeHoverToolbar({
     onDecreaseFont,
     onIncreaseFont,
     onToggleDialog,
+    onCompare,
+    onDepth,
     onGenerateImage,
     onUpload,
     onDownload,
@@ -71,6 +76,7 @@ export function CanvasNodeHoverToolbar({
     onMaskEdit,
     onCrop,
     onRelight,
+    onPalette,
     onSplit,
     onLayerDecomposition,
     onUpscale,
@@ -136,7 +142,7 @@ export function CanvasNodeHoverToolbar({
         }
         copyText(prompt, t("common.promptCopied"));
     };
-    const imageTools = buildImageToolbarTools(node, { onUpload, onToggleFreeResize, onMaskEdit, onCrop, onRelight, onSplit, onLayerDecomposition, onUpscale, onSuperResolve, onAngle, onViewImage, onCopyPrompt: copyImagePrompt, onReversePrompt });
+    const imageTools = buildImageToolbarTools(node, { onUpload, onToggleFreeResize, onMaskEdit, onCrop, onRelight, onPalette, onSplit, onLayerDecomposition, onUpscale, onSuperResolve, onAngle, onViewImage, onCopyPrompt: copyImagePrompt, onReversePrompt });
 
     function openImageToolSettings() {
         onKeep(activeNode.id);
@@ -166,6 +172,10 @@ export function CanvasNodeHoverToolbar({
               ]
             : []),
         ...(isVideo ? [{ id: "edit", title: t("common.edit"), label: t("common.edit"), icon: <MessageSquare className="size-4" />, onClick: () => onToggleDialog(node) }] : []),
+        ...(isVideo && hasVideo ? [{ id: "relight", title: t("canvas.imageTools.relightTitle"), label: t("canvas.imageTools.relight"), icon: <Spotlight className="size-4" />, onClick: () => onRelight(node) }] : []),
+        ...(isVideo && hasVideo ? [{ id: "depth", title: t("canvas.depth.toolbarTitle"), label: t("canvas.depth.toolbar"), icon: <Scan className="size-4" />, onClick: () => onDepth(node) }] : []),
+        ...(isVideo && hasVideo ? [{ id: "superResolve", title: t("canvas.superResolve.toolbarTitle"), label: t("canvas.superResolve.toolbar"), icon: <Sparkles className="size-4" />, onClick: () => onSuperResolve(node) }] : []),
+        ...(isVideo && hasVideo ? [{ id: "compare", title: t("canvas.compare.pickTitle"), label: t("canvas.compare.toolbar"), icon: <Columns2 className="size-4" />, onClick: () => onCompare(node) }] : []),
         ...(isText ? [{ id: "generateImage", title: t("canvas.node.generateImage"), label: t("canvas.node.generate"), icon: <ImageIcon className="size-4" />, onClick: () => onGenerateImage(node) }] : []),
         ...(isConfig ? [{ id: "config", title: t("canvas.configNode.title"), label: t("canvas.configNode.title"), icon: <Settings2 className="size-4" />, onClick: () => onToggleDialog(node) }] : []),
         ...(isText ? [{ id: "decreaseFont", title: t("canvas.nodeToolbar.decreaseFont"), label: t("canvas.nodeToolbar.zoomOut"), icon: <Minus className="size-4" />, onClick: () => onDecreaseFont(node) }] : []),
