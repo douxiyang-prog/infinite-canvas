@@ -70,7 +70,7 @@ export default defineConfig(async () => ({
     },
     define: {
         __TOOL_DOWNLOADS__: JSON.stringify({
-            agent: await prepareDownload("Canvas-Agent-Manager-Setup-0.3.7-lite-export-folder.exe", "9d78ad243c3f6ebcbe99c65b4508e7d930db92f34b762cc6dd83db47abf3e8af", "canvas-agent-latest.exe"),
+            agent: await prepareDownload("Canvas-Agent-Manager-Setup-0.3.7-lite-caption-layers.exe", "47e43a8ef5eeab48d8b9f2638a2c8712ee959f9e35ed5babb5a72bd9e7b1a773", "canvas-agent-latest.exe"),
             ffmpeg: await prepareDownload("ffmpeg-9.1-essentials_build.zip", "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"),
         }),
         __APP_VERSION__: JSON.stringify(localVersion),

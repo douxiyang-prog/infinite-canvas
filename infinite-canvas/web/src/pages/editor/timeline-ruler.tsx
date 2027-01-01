@@ -19,7 +19,7 @@ export function TimelineRuler({ labels, secondWidth, inFrame, outFrame, pxPerFra
     const minorWidth = Math.max(2, secondWidth / minorDivisions);
 
     return (
-        <div className="editor-ruler" style={gridStyle} onPointerDown={onPointerDown}>
+        <div className="editor-ruler" tabIndex={-1} style={gridStyle} onPointerDown={onPointerDown}>
             <span className="editor-ruler-minor-ticks" style={{ backgroundSize: `${minorWidth}px 100%` }} />
             {labels.map((second) => (
                 <span key={second} className="editor-ruler-label" style={{ left: second * secondWidth }}>

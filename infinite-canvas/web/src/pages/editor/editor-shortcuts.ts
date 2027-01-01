@@ -10,6 +10,12 @@ export type EditorShortcutActionId =
     | "goEnd"
     | "markIn"
     | "markOut"
+    | "addCaption"
+    | "addCaptionTrack"
+    | "addCaptionImage"
+    | "editCaption"
+    | "captionEarlier"
+    | "captionLater"
     | "split"
     | "deleteSelection"
     | "undo"
@@ -24,7 +30,7 @@ export type EditorShortcutActionId =
     | "prevVersion"
     | "nextVersion";
 
-export type EditorShortcutGroupId = "playback" | "navigation" | "edit" | "project" | "review";
+export type EditorShortcutGroupId = "playback" | "navigation" | "captions" | "edit" | "project" | "review";
 
 export type EditorShortcutDef = {
     id: EditorShortcutActionId;
@@ -36,6 +42,7 @@ export type EditorShortcutDef = {
 export const EDITOR_SHORTCUT_GROUPS: Array<{ id: EditorShortcutGroupId; titleKey: string }> = [
     { id: "playback", titleKey: "editor.shortcuts.groups.playback" },
     { id: "navigation", titleKey: "editor.shortcuts.groups.navigation" },
+    { id: "captions", titleKey: "editor.captions.title" },
     { id: "edit", titleKey: "editor.shortcuts.groups.edit" },
     { id: "project", titleKey: "editor.shortcuts.groups.project" },
     { id: "review", titleKey: "editor.shortcuts.groups.review" },
@@ -51,6 +58,12 @@ export const EDITOR_SHORTCUT_DEFS: EditorShortcutDef[] = [
     { id: "goEnd", group: "navigation", labelKey: "editor.shortcuts.actions.goEnd", defaultKeys: ["End"] },
     { id: "markIn", group: "edit", labelKey: "editor.shortcuts.actions.markIn", defaultKeys: ["I"] },
     { id: "markOut", group: "edit", labelKey: "editor.shortcuts.actions.markOut", defaultKeys: ["O"] },
+    { id: "addCaption", group: "captions", labelKey: "editor.captions.addAtPlayhead", defaultKeys: ["T"] },
+    { id: "addCaptionTrack", group: "captions", labelKey: "editor.captions.addTrack", defaultKeys: ["Shift+T"] },
+    { id: "addCaptionImage", group: "captions", labelKey: "editor.captions.addImage", defaultKeys: ["Shift+I"] },
+    { id: "editCaption", group: "captions", labelKey: "editor.shortcuts.actions.editCaption", defaultKeys: ["Enter"] },
+    { id: "captionEarlier", group: "captions", labelKey: "editor.shortcuts.actions.captionEarlier", defaultKeys: ["Shift+ArrowLeft"] },
+    { id: "captionLater", group: "captions", labelKey: "editor.shortcuts.actions.captionLater", defaultKeys: ["Shift+ArrowRight"] },
     { id: "split", group: "edit", labelKey: "editor.shortcuts.actions.split", defaultKeys: ["Mod+K", "S"] },
     { id: "deleteSelection", group: "edit", labelKey: "editor.shortcuts.actions.deleteSelection", defaultKeys: ["Delete", "Backspace"] },
     { id: "undo", group: "edit", labelKey: "editor.shortcuts.actions.undo", defaultKeys: ["Mod+Z"] },
@@ -80,9 +93,16 @@ function readStoredKeys() {
         if (!raw) return keys;
         const parsed = JSON.parse(raw) as unknown;
         if (!parsed || typeof parsed !== "object") return keys;
+        const saved = new Set<string>();
         for (const def of EDITOR_SHORTCUT_DEFS) {
             const value = (parsed as Record<string, unknown>)[def.id];
-            if (Array.isArray(value) && value.every((item) => typeof item === "string")) keys[def.id] = value.filter(Boolean);
+            if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) continue;
+            keys[def.id] = value.filter(Boolean);
+            keys[def.id].forEach((key) => saved.add(key.toLowerCase()));
+        }
+        // Existing custom shortcuts take precedence over newly introduced defaults.
+        for (const def of EDITOR_SHORTCUT_DEFS) {
+            if (!(def.id in parsed)) keys[def.id] = keys[def.id].filter((key) => !saved.has(key.toLowerCase()));
         }
     } catch {
         window.localStorage.removeItem(EDITOR_SHORTCUTS_STORAGE_KEY);

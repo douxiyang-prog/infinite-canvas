@@ -237,6 +237,7 @@ type ExportClip = {
     source?: string;
     url?: string;
     type?: "video" | "image" | "audio";
+    captionImage?: boolean;
     timelineStart: number;
     duration: number;
     sourceIn: number;
@@ -283,7 +284,9 @@ async function downloadTo(url: string, output: string) {
     await pipeline(Readable.fromWeb(response.body as never), fs.createWriteStream(output));
 }
 
-type CaptionExport = { path: string; style: { fontFamily?: string; fontSize?: number; bold?: boolean; color?: string; outlineColor?: string; outline?: boolean; shadow?: boolean; x?: number; y?: number; align?: "left" | "center" | "right" } };
+type CaptionStyle = { opacity?: number; fontFamily?: string; fontSize?: number; bold?: boolean; color?: string; outlineColor?: string; outline?: boolean; shadow?: boolean; x?: number; y?: number; align?: "left" | "center" | "right" };
+type CaptionLayer = { beforeClip: number; blocks: Array<{ start: number; end: number; text: string; style: CaptionStyle }> };
+type CaptionExport = { beforeClip: number; path: string };
 
 function isHdFrame(width: number, height: number) {
     return width >= 1280 || height > 576;
@@ -315,7 +318,7 @@ export function escapeFfmpegFilterPath(value: string) {
     return value.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
 }
 
-export function assCaptionPosition(style: CaptionExport["style"], width: number, height: number) {
+export function assCaptionPosition(style: CaptionStyle, width: number, height: number) {
     const fontSize = Math.max(8, Math.round((style.fontSize || 64) * (height / 720)));
     return {
         x: Math.round(Math.max(0, Math.min(1, style.x ?? 0.5)) * width),
@@ -324,13 +327,44 @@ export function assCaptionPosition(style: CaptionExport["style"], width: number,
     };
 }
 
-export function exportArgs(files: string[], clips: ExportClip[], width: number, height: number, fps: number, duration: number, output: string, captionExport?: CaptionExport) {
+export function captionAss(blocks: CaptionLayer["blocks"], width: number, height: number, fps: number) {
+    const time = (frames: number) => {
+        // ASS uses centiseconds. Keep the boundary on the intended video frame.
+        const cs = Math.floor((frames * 100) / fps + 1e-7);
+        const two = (n: number) => String(n).padStart(2, "0");
+        return `${Math.floor(cs / 360000)}:${two(Math.floor(cs / 6000) % 60)}:${two(Math.floor(cs / 100) % 60)}.${two(cs % 100)}`;
+    };
+    const hex = (n: number) => Math.round(n).toString(16).padStart(2, "0").toUpperCase();
+    const color = (rgb: string, opacity: number) => `&H${hex(255 * (1 - opacity))}${rgb.replace("#", "").match(/../g)?.reverse().join("").toUpperCase()}`;
+    const styles = new Map<string, string>();
+    const events = blocks.map(({ start, end, text, style }, index) => {
+        const { x, y, fontSize } = assCaptionPosition(style, width, height);
+        const opacity = Math.max(0, Math.min(1, style.opacity ?? 1));
+        const parameters = [
+            (style.fontFamily || "Arial").replace(/[,\r\n]/g, ""), fontSize, color(style.color || "#ffffff", opacity),
+            "&H000000FF", color(style.outlineColor || "#111111", opacity), color("#000000", opacity * 0.85),
+            style.bold ? -1 : 0, 0, 0, 0, 100, 100, 0, 0, 1, style.outline === false ? 0 : 2, style.shadow ? 2 : 0, 5, 0, 0, 0, 1,
+        ].join(",");
+        if (!styles.has(parameters)) styles.set(parameters, `Canvas${styles.size}`);
+        const line = text.trim().replace(/\r\n?|\n/g, "\\N");
+        return `Dialogue: ${index},${time(start)},${time(end)},${styles.get(parameters)},,0,0,0,,{\\an5\\pos(${x},${y})\\q2}${line}`;
+    });
+    return [
+        "[Script Info]", "ScriptType: v4.00+", `PlayResX: ${width}`, `PlayResY: ${height}`, "WrapStyle: 0", "",
+        "[V4+ Styles]",
+        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+        ...Array.from(styles, ([parameters, name]) => `Style: ${name},${parameters}`), "",
+        "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text", ...events,
+    ].join("\n");
+}
+
+export function exportArgs(files: string[], clips: ExportClip[], width: number, height: number, fps: number, duration: number, output: string, captionExports: CaptionExport[] = []) {
     const outputMatrix = isHdFrame(width, height) ? "bt709" : "bt601";
     const inputs: string[] = [];
     for (const [index, clip] of clips.entries()) {
         const file = files[index];
         if (clip.type === "image") {
-            inputs.push("-loop", "1", "-t", String(clip.duration), "-i", file);
+            inputs.push("-i", file);
         } else {
             inputs.push("-ss", String(clip.sourceIn), "-t", String(clip.duration * Math.max(0.25, Math.min(4, clip.speed || 1))), "-i", file);
         }
@@ -339,7 +373,25 @@ export function exportArgs(files: string[], clips: ExportClip[], width: number, 
     const audioLabels: string[] = [];
     const dipFades: Array<{ start: number; duration: number; direction: "in" | "out" }> = [];
     let previous = "base";
+    const finishPicture = () => {
+        dipFades.sort((a, b) => a.start - b.start).forEach((fade, index) => {
+            const next = `dip${index}`;
+            filters.push(`[${previous}]fade=t=${fade.direction}:st=${fade.start}:d=${fade.duration}:color=black[${next}]`);
+            previous = next;
+        });
+        dipFades.length = 0;
+    };
+    const addText = (beforeClip: number) => {
+        const layer = captionExports.find((entry) => entry.beforeClip === beforeClip);
+        if (!layer) return;
+        filters.push(`[${previous}]subtitles=filename='${escapeFfmpegFilterPath(layer.path)}'[captioned${beforeClip}]`);
+        previous = `captioned${beforeClip}`;
+    };
     clips.forEach((clip, index) => {
+        if (clip.captionImage) {
+            finishPicture();
+            addText(index);
+        }
         const start = Math.max(0, clip.timelineStart);
         const end = start + clip.duration;
         if (clip.type === "audio") {
@@ -371,7 +423,11 @@ export function exportArgs(files: string[], clips: ExportClip[], width: number, 
         const scale = Math.max(0.1, Math.min(4, transform.scale ?? 1));
         const opacity = Math.max(0, Math.min(1, transform.opacity ?? 1));
         let input = `[${index}:v]`;
-        const videoFilters = [`setpts=(PTS-STARTPTS)/${Math.max(0.25, Math.min(4, clip.speed || 1))}+${start}/TB`];
+        const isImage = clip.type === "image";
+        // Downloaded images use .input and can be decoded by a demuxer without -loop.
+        const videoFilters = isImage
+            ? ["trim=end_frame=1", "format=rgba", `tpad=stop_mode=clone:stop_duration=${clip.duration}`, `settb=1/${fps}`, `setpts=PTS-STARTPTS+${Math.round(start * fps)}`]
+            : [`setpts=(PTS-STARTPTS)/${Math.max(0.25, Math.min(4, clip.speed || 1))}+${start}/TB`];
         const fit = transform.fit;
         if (fit === "cover") {
             // Pan is a fraction of the available crop travel, independent of output resolution.
@@ -404,6 +460,11 @@ export function exportArgs(files: string[], clips: ExportClip[], width: number, 
         const strength = Math.max(0, Math.min(1, (grade?.lookIntensity ?? 100) / 100));
         const lutPath = strength && (grade?.look?.startsWith("custom:") || grade?.look?.startsWith("file:")) ? grade.lutPath : undefined;
         const inputMatrix = `scale=in_color_matrix=${clip.sourceMatrix || "auto"}`;
+        if (isImage && grade) {
+            filters.push(`${input}${videoFilters.join(",")},format=rgba,split[rgb${index}][src${index}]`, `[src${index}]alphaextract[alpha${index}]`);
+            input = `[rgb${index}]`;
+            videoFilters.length = 0;
+        }
         if (grade) {
             const brightness = Math.max(-1, Math.min(1, (Math.pow(2, grade.exposure || 0) - 1) * 0.6));
             const contrast = Math.max(0.1, 1 + (grade.contrast || 0) / 100);
@@ -460,7 +521,12 @@ export function exportArgs(files: string[], clips: ExportClip[], width: number, 
             const lift = Math.max(0, Math.min(0.2, grade.fade / 500));
             videoFilters.push(`colorbalance=rs=${lift}:gs=${lift}:bs=${lift}:rm=${lift}:gm=${lift}:bm=${lift}:rh=${lift}:gh=${lift}:bh=${lift}`);
         }
-        if (alphaFilters.length) {
+        if (isImage && grade) {
+            filters.push(`${input}${[...videoFilters, "format=rgb24"].join(",")}[graded${index}]`, `[graded${index}][alpha${index}]alphamerge[rgba${index}]`);
+            input = `[rgba${index}]`;
+            videoFilters.length = 0;
+        }
+        if (isImage || alphaFilters.length) {
             if (!lutPath) videoFilters.push(inputMatrix);
             videoFilters.push("format=rgba", ...alphaFilters, `scale=out_color_matrix=${outputMatrix}`, "format=yuva420p");
         } else if (lutPath) {
@@ -470,19 +536,11 @@ export function exportArgs(files: string[], clips: ExportClip[], width: number, 
         const offset = (value = 0) => fit === "cover" || fit === "contain" ? 0 : Math.max(-2, Math.min(2, value));
         const overlayX = `(main_w-overlay_w)/2+${width}*${offset(transform.x)}`;
         const overlayY = `(main_h-overlay_h)/2+${height}*${offset(transform.y)}`;
-        filters.push(`[${previous}][v${index}]overlay=x='${overlayX}':y='${overlayY}':eof_action=pass:enable='gte(t,${start})*lt(t,${end})'[o${index}]`);
+        filters.push(`[${previous}][v${index}]overlay=x='${overlayX}':y='${overlayY}':eof_action=pass:enable='gte(n,${Math.round(start * fps)})*lt(n,${Math.round(end * fps)})'[o${index}]`);
         previous = `o${index}`;
     });
-    dipFades.sort((a, b) => a.start - b.start).forEach((fade, index) => {
-        const next = `dip${index}`;
-        filters.push(`[${previous}]fade=t=${fade.direction}:st=${fade.start}:d=${fade.duration}:color=black[${next}]`);
-        previous = next;
-    });
-    if (captionExport) {
-        const file = captionExport.path.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'");
-        filters.push(`[${previous}]subtitles=filename='${file}'[captioned]`);
-        previous = "captioned";
-    }
+    finishPicture();
+    addText(clips.length);
     if (audioLabels.length) {
         // CGTW's FFmpeg lacks amix normalize=0. Padding keeps its divisor constant
         // when a clip ends, so multiplying by the input count restores the sum.
@@ -736,7 +794,7 @@ export function createMediaCacheRouter() {
                     const folderId = randomUUID();
                     exportFolders.set(folderId, selected);
                     setTimeout(() => exportFolders.delete(folderId), 15 * 60_000).unref();
-                    res.json({ ok: true, folderId });
+                    res.json({ ok: true, folderId, captionLayers: true });
                 } else {
                     res.json({ ok: true, path: selected });
                 }
@@ -837,7 +895,7 @@ export function createMediaCacheRouter() {
             duration?: number;
             format?: string;
             name?: string;
-            captions?: { blocks: Array<{ start: number; end: number; text: string }>; style: CaptionExport["style"] };
+            captionLayers?: CaptionLayer[];
         };
         const folderId = body.folderId || "";
         const directory = exportFolders.get(folderId);
@@ -845,7 +903,7 @@ export function createMediaCacheRouter() {
         exportFolders.delete(folderId);
         cleanupCache();
         const clips = (body.clips || []).filter((clip) => clip.duration > 0 && (clip.source || clip.url));
-        if (!clips.length) return void res.status(422).json({ ok: false, error: "没有可导出的片段" });
+        if (!clips.length && !body.captionLayers?.length) return void res.status(422).json({ ok: false, error: "没有可导出的片段" });
         const width = Math.max(16, Math.round(Number(body.width) || 1920));
         const height = Math.max(16, Math.round(Number(body.height) || 1080));
         const fps = Math.max(1, Math.min(240, Number(body.fps) || 25));
@@ -870,39 +928,12 @@ export function createMediaCacheRouter() {
                 tempFiles.push(temp);
                 files.push(temp);
             }
-            let captionExport: CaptionExport | undefined;
-            if (body.captions?.blocks.length) {
-                const subtitleFile = path.join(cacheDir, `${id}.ass`);
-                const assTime = (frames: number) => {
-                    const ms = Math.round((frames / fps) * 1000);
-                    const h = Math.floor(ms / 3_600_000);
-                    const m = Math.floor((ms % 3_600_000) / 60_000);
-                    const s = Math.floor((ms % 60_000) / 1000);
-                    return `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${String(Math.round((ms % 1000) / 10)).padStart(2, "0")}`;
-                };
-                const captionStyle = body.captions.style;
-                const position = assCaptionPosition(captionStyle, width, height);
-                const primary = (captionStyle.color || "#ffffff").replace("#", "").match(/../g)?.reverse().join("").toUpperCase() || "FFFFFF";
-                const outline = captionStyle.outlineColor?.replace("#", "").match(/../g)?.reverse().join("").toUpperCase() || "000000";
-                const content = [
-                    "[Script Info]",
-                    "ScriptType: v4.00+",
-                    `PlayResX: ${width}`,
-                    `PlayResY: ${height}`,
-                    "WrapStyle: 0",
-                    "",
-                    "[V4+ Styles]",
-                    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-                    `Style: Canvas,${captionStyle.fontFamily || "Arial"},${position.fontSize},&H00${primary},&H000000FF,&H00${outline},&H64000000,${captionStyle.bold ? -1 : 0},0,0,0,100,100,0,0,1,${captionStyle.outline === false ? 0 : 2},${captionStyle.shadow ? 2 : 0},5,0,0,0,1`,
-                    "",
-                    "[Events]",
-                    "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
-                    ...body.captions.blocks.map((block) => `Dialogue: 0,${assTime(block.start)},${assTime(block.end)},Canvas,,0,0,0,,{\\an5\\pos(${position.x},${position.y})\\q2}${block.text.trim().replace(/\r?\n/g, "\\N")}`),
-                ].join("\n");
-                fs.writeFileSync(subtitleFile, content, "utf8");
+            const captionExports = (body.captionLayers ?? []).map(({ beforeClip, blocks }, index) => {
+                const subtitleFile = path.join(cacheDir, `${id}-${index}.ass`);
+                fs.writeFileSync(subtitleFile, captionAss(blocks, width, height, fps), "utf8");
                 tempFiles.push(subtitleFile);
-                captionExport = { path: subtitleFile, style: body.captions.style };
-            }
+                return { path: subtitleFile, beforeClip };
+            });
             for (const [index, clip] of clips.entries()) {
                 // JPEG 固定为 BT.601。
                 if (clip.type !== "audio") clip.sourceMatrix = clip.type === "image" ? "bt601" : await probeColorMatrix(files[index]);
@@ -915,7 +946,7 @@ export function createMediaCacheRouter() {
                 grade.lutPath = lut;
             }
             await new Promise<void>((resolve, reject) => {
-                const child = spawn(findFfmpeg(), exportArgs(files, clips, width, height, fps, duration, output, captionExport), { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+                const child = spawn(findFfmpeg(), exportArgs(files, clips, width, height, fps, duration, output, captionExports), { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
                 let tail = "";
                 child.stderr.on("data", (chunk) => {
                     tail = (tail + chunk).slice(-2000);

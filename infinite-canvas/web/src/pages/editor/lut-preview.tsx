@@ -34,7 +34,7 @@ void main() {
     vec3 c1 = texelFetch(lut, base + first, 0).rgb;
     vec3 c2 = texelFetch(lut, base + second, 0).rgb;
     vec3 c3 = texelFetch(lut, base + ivec3(1), 0).rgb;
-    color = vec4(c0 + high * (c1 - c0) + middle * (c2 - c1) + low * (c3 - c2), 1.0);
+    color = vec4(c0 + high * (c1 - c0) + middle * (c2 - c1) + low * (c3 - c2), texture(frame, uv).a);
 }`;
 
 /** 把当前视频帧或图片按合成查找表逐像素重绘，覆盖在原素材之上。 */
@@ -106,7 +106,7 @@ export function LutPreview({ lut, getSource, onStatus, className, style }: { lut
 }
 
 function createRenderer(canvas: HTMLCanvasElement) {
-    const gl = canvas.getContext("webgl2", { alpha: false, antialias: false });
+    const gl = canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: false, antialias: false });
     if (!gl) return null;
     const program = gl.createProgram();
     for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX], [gl.FRAGMENT_SHADER, FRAGMENT]] as const) {
@@ -155,7 +155,7 @@ function createRenderer(canvas: HTMLCanvasElement) {
             const targetHeight = Math.round(height * scale);
             gl.activeTexture(gl.TEXTURE0);
             // 跨域且未授权的素材会在这里抛出 SecurityError。
-            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, source);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
             if (canvas.width !== targetWidth || canvas.height !== targetHeight) {
                 canvas.width = targetWidth;
                 canvas.height = targetHeight;

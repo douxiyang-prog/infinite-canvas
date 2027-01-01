@@ -7,6 +7,13 @@ description: Implemented changes that still need manual verification
 
 The current release needs manual verification in these areas:
 
+- 剪辑台字幕快捷键。按 T 新建文字、Enter 编辑、Esc 退出输入，按 Shift+T 新建轨道、Shift+I 选择图片。选中文字或图片字幕后，点时间尺再按 S 或 Ctrl/Cmd+K 分割，用 Shift+左右方向键逐帧移动，用上下方向键跳到所选字幕轨的相邻边界。检查跨轨复制粘贴、全选、剪切、删除、撤销和重做，以及字幕和视频混选时的时间偏移。确认锁定轨内容受保护，输入文字和弹窗期间不触发时间线快捷键。切换中英文，检查「快捷键」中的字幕分组、按键冲突、自定义按键、刷新后保留和恢复默认。
+
+- 剪辑台叠轨播放。在 V1 长视频中段放一条较短的 V2，再用 V3 叠透明图片。检查 V2 结束时 V1 从对应时间继续播放，A1 不停、画面不跳到后续片段。再测同源素材、变速、隐藏上轨和末尾只剩音频的情形。
+- 剪辑台切换流畅度。用同一视频在 V1 与 A1 放两段首尾相接的片段，让 V2 跨过拼接点并在第二段中间结束，在 C1、C2 叠图片。从头播放和从 V2 末尾前开始播放，检查交接处不重载、不停帧、不重放声音。播放中来回拖过 V2 末尾，检查暂停画面与时间码一致，继续播放后声音同步。
+- 多层字幕。在「添加字幕」旁展开菜单，创建 C2、C3 并混排文字、透明 PNG 和 WebP。检查锁定图标会切换为锁定/解锁样式并高亮、隐藏、重命名、删除、跨轨拖动、框选、裁边和单条或整轨样式。分别导入两份字幕，确认分轨导出 SRT/VTT 只含目标轨文字。切换时间线、保存重开工程和切换中英文后检查布局。
+- 更新本机 Agent 后，分别导出完整视频和入出点区间。核对图文顺序、图片透明区域、隐藏轨、片尾字幕和起止帧。检查缺图时提示替换，旧版 Agent 提示更新。
+
 - Editor shortcut settings and media rename: in the editor header, verify the 快捷键 button opens the shortcut settings dialog listing grouped Premiere-style shortcuts (Space, I/O, arrows, Ctrl/Cmd+K or S split, Delete, undo/redo, select all, copy/cut/paste, save, export, review versions). Click Edit on an action, press a new combination, and verify it replaces the binding, conflicts are rejected with a message, Reset/Reset all restore defaults, and bindings persist after reload. Verify copy/cut/paste works on selected timeline clips at the playhead with new IDs, linked clips stay linked, locked tracks are skipped, and shortcuts do not fire while typing or inside dialogs. Confirm Ctrl/Cmd+M still opens export and Ctrl/Cmd+S saves. In the media pool, hover an imported media item, click the rename pencil, edit the name, and confirm Enter/blur saves and Escape cancels; invalid empty names should keep the old name, and timeline clip labels should update. Check both languages.
 
 - Video node lighting: hover a video node with content and verify the node toolbar shows 打光 between 编辑 and 前后对比. Clicking it opens Lighting control with the video's current frame as preview; changing light direction, presets, brightness, temperature, softness, and rim light updates both previews without an API request. Confirm should create a new loading video node connected to the source video, call the configured video model with the source video as reference and a video-specific relight prompt, and finish with the relit video. Check that a video model without reference-video support reports its error on the new node, that the original video is unchanged, and that retry keeps the relight prompt without duplicating it. Check both languages.

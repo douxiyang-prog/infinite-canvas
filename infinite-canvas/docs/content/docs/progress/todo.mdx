@@ -17,7 +17,7 @@ description: Planned follow-up work
 - 字幕生成（未来规划）：
   - 首选豆包流式语音识别 2.0：`volc.seedasr.sauc.duration` / `volc.seedasr.sauc.concurrent`，WebSocket 协议，`show_utterances=true` 获取分句 start/end 毫秒时间码；Agent 用 ffmpeg 提取音频并转 SRT。
   - DeepSeek 仅用于标点、断句、翻译和术语修正，不能替代 ASR；豆包 TTS 用于配音，不用于识别。
-  - 阶段 1：SRT 生成、预览编辑、导出；阶段 2：S1 字幕轨和节目监视器叠加；阶段 3：字幕烧录、翻译、样式。
+  - 接入语音识别后生成 SRT，写入指定字幕轨，并支持翻译结果单独成轨。
   - 按媒体路径 + mtime + 模型/语言缓存识别结果，避免重复计费。
 - CGTW canvas follow-ups: add a one-click "put into current canvas" for task cards and note media (needs a small hook in the native canvas page), show task versions and the latest review media, and submit image sequences for fullres render boxes.
 - Add server-side persistence for generation history and finish media garbage collection for shared files.

@@ -6,7 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 
 import { findFfmpeg } from "../cgtw/convert.js";
-import { assCaptionPosition, detectColorMatrix, escapeFfmpegFilterPath, exportArgs, parseFfmpegAudioProbe, parseProbeStreams, reserveVideoOutput } from "./media-cache.js";
+import { captionAss, assCaptionPosition, detectColorMatrix, escapeFfmpegFilterPath, exportArgs, parseFfmpegAudioProbe, parseProbeStreams, reserveVideoOutput } from "./media-cache.js";
 
 test("video output stays in the selected folder and preserves existing files", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "canvas-output-"));
@@ -275,4 +275,57 @@ test("applies custom LUT intensity by blending against the original image", () =
     const args = exportArgs(["input.mp4"], [{ type: "video", timelineStart: 0, duration: 1, sourceIn: 0, colorGrade: { look: "custom:look", lookIntensity: 50, lutPath: "C:\\cache\\look.cube" } }], 1280, 720, 25, 1, "out.mp4");
     const graph = String(args[args.indexOf("-filter_complex") + 1]);
     assert.match(graph, /blend=all_expr='A\*\(1-0\.5\)\+B\*0\.5'/);
+});
+
+test("renders transparent caption images between text layers without obscuring the video", { skip: spawnSync(ffmpeg, ["-version"]).status !== 0 }, () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "canvas-captions-"));
+    const run = (args: string[]) => {
+        const result = spawnSync(ffmpeg, ["-loglevel", "error", ...args], { windowsHide: true });
+        assert.equal(result.status, 0, String(result.stderr).slice(-1000));
+        return result.stdout;
+    };
+    try {
+        const source = path.join(dir, "source.mp4");
+        run(["-f", "lavfi", "-i", "color=c=blue:s=320x180:r=25:d=1", "-pix_fmt", "yuv420p", source]);
+        const labels = [0.15, 0.7].map((x, i) => {
+            const file = path.join(dir, `label${i}.ass`);
+            const ass = captionAss([{ start: 0, end: 25, text: "TEST", style: { fontSize: 100, x, y: 0.25 } }], 320, 180, 25);
+            fs.writeFileSync(file, ass);
+            return { path: file, beforeClip: i + 1 };
+        });
+        for (const format of ["png", "webp"]) {
+            const png = path.join(dir, "caption." + format);
+            const image = path.join(dir, "download.input");
+            run(["-f", "lavfi", "-i", "color=c=red@0:s=320x180,format=rgba,drawbox=x=0:y=0:w=120:h=90:color=red:t=fill:replace=1", "-frames:v", "1", png]);
+            fs.copyFileSync(png, image);
+            const out = path.join(dir, "result.mp4");
+            run(exportArgs([source, image], [
+                { type: "video", timelineStart: 0, duration: 1, sourceIn: 0 },
+                { type: "image", captionImage: true, timelineStart: 0.2, duration: 0.4, sourceIn: 0, transform: { fit: "free" } },
+            ], 320, 180, 25, 1, out, labels));
+            const frame = (time: string) => run(["-ss", time, "-i", out, "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"]);
+            const bytes = frame("0.40");
+            const pixel = (x: number, y: number, channel: number) => bytes[(y * 320 + x) * 3 + channel];
+            assert.ok(pixel(12, 12, 0) > 220 && pixel(12, 12, 2) < 30, format + " opaque red");
+            assert.ok(pixel(280, 130, 2) > 220 && pixel(280, 130, 0) < 30, format + " transparent blue");
+            const white = (buffer: Buffer, left: number, right: number) => {
+                for (let y = 20; y < 70; y++) for (let x = left; x < right; x++) {
+                    if (buffer[(y * 320 + x) * 3 + 1] > 180) return true;
+                }
+                return false;
+            };
+            assert.ok(!white(bytes, 0, 120) && white(bytes, 165, 295));
+            assert.ok(white(frame("0.60"), 0, 120));
+            run(exportArgs([source, image], [
+                { type: "video", timelineStart: 0, duration: 1, sourceIn: 0 },
+                { type: "image", timelineStart: 0, duration: 1, sourceIn: 0, colorGrade: { enabled: true, saturation: 10 },
+                    transform: { fit: "free", opacity: 0.5, scale: 0.5, x: 0.1, y: 0 } },
+            ], 320, 180, 25, 1, out));
+            const graded = frame("0.40");
+            const red = (x: number) => graded[(60 * 320 + x) * 3];
+            assert.ok(red(100) < 30 && red(125) > 100 && red(125) < 155 && red(220) < 30, format + " graded alpha and position");
+        }
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
 });

@@ -1,7 +1,7 @@
 import { create } from "zustand";
 
 import type { ProjectDirectoryHandle, ProjectFileHandle } from "@/pages/editor/project-file";
-import type { CaptionBlock, CaptionStyle, EditorMode, EditorProjectMeta, EditorTimeline, MediaGroup, ReviewItem, ReviewNote, TimelineClip, TimelineSpec } from "@/pages/editor/types";
+import type { EditorMode, EditorProjectMeta, EditorTimeline, MediaGroup, ReviewItem, ReviewNote, TimelineClip, TimelineSpec } from "@/pages/editor/types";
 
 type EditorFilters = { eps: string; pipeline: string; status: string; q: string; mine: boolean };
 type SaveState = "idle" | "saved" | "unsaved" | "error";
@@ -34,8 +34,6 @@ type EditorSession = {
     keyword: string;
     leftTab: "cgtw" | "local";
     clips: TimelineClip[];
-    captions: CaptionBlock[];
-    captionStyle: CaptionStyle | null;
     playhead: number;
     fps: number;
     resolution: import("@/pages/editor/sequence-format").SequenceResolution;
@@ -72,8 +70,6 @@ const emptySession: EditorSession = {
     keyword: "",
     leftTab: "cgtw",
     clips: [],
-    captions: [],
-    captionStyle: null,
     playhead: 0,
     fps: 25,
     resolution: "1920x1080",

@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
-import { clipPreviewVolume, clipSourceFrameAt, clipVideoOpacity } from "./clip-playback";
-import { captionsToSrt, captionsToVtt, parseCaptionFile } from "./captions";
+import { clipPreviewVolume, clipSourceFrameAt, clipVideoOpacity, nextVideoCut, pictureAt, mediaFrameAt } from "./clip-playback";
+import { captionRange, captionsToSrt, captionsToVtt, parseCaptionFile } from "./captions";
 import { DEFAULT_COLOR_GRADE, exportColorGrade, gradePixel, hasColorGrade, parseCube } from "./color-grade";
 import { availableAudioTrack, detachClipLink, linkedClipIds } from "./linked-clips";
 import { waveformClipPath } from "./waveform-render";
 import { meterLevelFromWaveform } from "./meter-level";
-import { captionsInRange, isDragIntent, mixedMarqueeRows, moveClipGroup, removeUnlockedClips, rippleDeleteClips, shiftClipsAfter, timelineEndFrames } from "./timeline-selection";
-import type { TimelineClip } from "./types";
+import { captionsInRange, isDragIntent, mixedMarqueeRows, moveClipGroup, pasteTimelineSelection, removeUnlockedClips, rippleDeleteClips, shiftClipsAfter, splitCaptions, timelineEndFrames } from "./timeline-selection";
+import type { ReviewItem, TimelineClip } from "./types";
 
 const base: TimelineClip = {
     id: "clip-1",
@@ -19,7 +19,113 @@ const base: TimelineClip = {
     inPoint: 48,
 };
 
+describe("caption shortcuts", () => {
+    const lanes = [{ id: "C1" }, { id: "C2" }, { id: "C3", locked: true }];
+    const text = { id: "text", start: 24, end: 72, track: "C1", text: "two\nlines", style: { bold: true } };
+    const image = { id: "logo", start: 10, end: 50, track: "C2", text: "logo.png", imageId: "png", transform: { x: 0, y: 0, scale: 0.3, opacity: 0.7 } };
+
+    test("splits selected text and image captions without empty halves", () => {
+        const source = [text, image];
+        const ids = new Set(["text", "logo"]);
+        const result = splitCaptions(source, ids, 30);
+        assert.deepEqual(result.captions.map((entry) => [entry.start, entry.end]), [[24, 30], [30, 72], [10, 30], [30, 50]]);
+        assert.equal(new Set(result.captions.map((entry) => entry.id)).size, 4);
+        assert.equal(result.right[0].text, text.text);
+        assert.deepEqual(result.right[1].transform, image.transform);
+        assert.equal(result.right[1].imageId, "png");
+        assert.equal(splitCaptions(source, new Set(["text"]), 24).right.length, 0);
+        assert.equal(splitCaptions(source, ids, 72).right.length, 0);
+    });
+    test("pastes one lane onto the active lane with independent styles and skips a locked destination", () => {
+        const source = { clips: [], captions: [text] };
+        const [pasted] = pasteTimelineSelection(source, 120, lanes[1], lanes, new Set()).captions;
+        assert.notEqual(pasted.id, text.id);
+        assert.notEqual(pasted.style, text.style);
+        assert.deepEqual([pasted.track, pasted.start, pasted.end], ["C2", 120, 168]);
+        assert.equal(pasteTimelineSelection(source, 0, lanes[2], lanes, new Set()).captions.length, 0);
+    });
+    test("mixed clips and captions preserve lanes and offsets with new link IDs", () => {
+        const clips = [{ ...base, linkId: "pair" }, { ...base, id: "sound", track: "A1" as const, linkId: "pair" }];
+        const captions = [{ ...text, clipId: base.id }, image, { ...text, track: "C3" }];
+        const pasted = pasteTimelineSelection({ clips, captions }, 100, lanes[0], lanes, new Set());
+        assert.deepEqual(pasted.captions.map((block) => [block.track, block.start, block.end]), [["C1", 114, 162], ["C2", 100, 140]]);
+        assert.equal(pasted.clips[0].start, 114);
+        assert.equal(pasted.captions[0].clipId, pasted.clips[0].id);
+        assert.notEqual(pasted.clips[0].linkId, "pair");
+        assert.equal(pasted.clips[0].linkId, pasted.clips[1].linkId);
+        const partial = pasteTimelineSelection({ clips, captions }, 0, lanes[1], lanes, new Set(["A1"]));
+        assert.equal(partial.clips.length, 1);
+        assert.equal(partial.clips[0].linkId, undefined);
+    });
+});
+
 describe("clip playback effects", () => {
+    test("prepares the correct V1 segment beneath V2 even when all clips share a source", () => {
+        const first = { ...base, start: 0, inPoint: 0, duration: 101 };
+        const second = { ...first, id: "second", start: 101 };
+        const upper = { ...first, track: "V2" as const, id: "upper", start: 46 };
+        const clips = [first, second, upper];
+        const tracks = ["V2", "V1"] as const;
+        const items = new Map([[base.itemId, { importKind: "video" } as ReviewItem]]);
+        assert.deepEqual(nextVideoCut(clips, tracks, items, 0, first), { clip: upper, frame: 46 });
+        const next = nextVideoCut(clips, tracks, items, 46, upper);
+        assert.deepEqual(next, { clip: second, frame: 147 });
+        assert.equal(clipSourceFrameAt(next!.clip, next!.frame), 46);
+        assert.equal(nextVideoCut(clips, tracks, items, 147, second), undefined);
+    });
+    test("prepares a moving picture across a gap and ignores images and hidden tracks", () => {
+        const upper = { ...base, id: "upper", track: "V2" as const, start: 47, duration: 52 };
+        const overlay = { ...base, id: "overlay", itemId: "png", track: "V3" as const, start: 30 };
+        const clips = [overlay, base, upper];
+        const items = new Map([[base.itemId, { importKind: "video" } as ReviewItem], ["png", { importKind: "image" } as ReviewItem]]);
+        const tracks = ["V3", "V2", "V1"] as const;
+        assert.deepEqual(nextVideoCut(clips, tracks, items, 0), { clip: base, frame: 24 });
+        assert.deepEqual(nextVideoCut(clips, tracks, items, 24, base), { clip: upper, frame: 47 });
+        assert.deepEqual(nextVideoCut(clips, tracks, items, 47, upper), { clip: base, frame: 99 });
+        assert.equal(nextVideoCut(clips, ["V3", "V1"], items, 24, base), undefined);
+    });
+    test("the continuous A1 clock crosses a V2 cut without resetting to its in point", () => {
+        const audio = { ...base, track: "A1" as const, start: 101, inPoint: 0, duration: 101 };
+        assert.equal(mediaFrameAt(audio, 1.8, 25), 146);
+        assert.equal(mediaFrameAt(audio, 1.84, 25), 147);
+        assert.equal(mediaFrameAt(audio, 1.88, 25), 148);
+    });
+    test("a trimmed V2 returns to the ongoing V1 at its current source frame, even with a later cut", () => {
+        const lower = { ...base, start: 92, duration: 93, speed: 0.5 };
+        const upper = { ...base, track: "V2" as const, id: "upper", start: 40, duration: 100, inPoint: 15, speed: 2 };
+        const clips = [lower, upper, { ...base, id: "later", start: 185 }];
+        const tracks = ["V2", "V1"] as const;
+        const items = new Map<string, ReviewItem>();
+        assert.equal(pictureAt(clips, tracks, items, 139)[0], upper);
+        const cut = mediaFrameAt(upper, 8.65, 25);
+        assert.equal(cut, 140);
+        const next = pictureAt(clips, tracks, items, cut)[0];
+        assert.equal(next, lower);
+        assert.equal(clipSourceFrameAt(next, cut), 72);
+        assert.equal(timelineEndFrames([lower, upper], [], 25), 185);
+        assert.equal(pictureAt(clips, ["V1"], items, 139)[0], lower);
+    });
+    test("a V3 image preserves V2 playback, then the underlying V1", () => {
+        const image = { ...base, id: "overlay", track: "V3" as const, itemId: "png" };
+        const video = { ...base, id: "video", track: "V2" as const, duration: 25 };
+        const items = new Map([["png", { importKind: "image" } as ReviewItem]]);
+        const at = (frame: number) => pictureAt([base, image, video], ["V3", "V2", "V1"], items, frame);
+        assert.deepEqual(at(35), [image, video]);
+        assert.deepEqual(at(49), [image, base]);
+        assert.deepEqual(at(144), []);
+    });
+    test("orders visible captions, trims to the export range and excludes image files from subtitles", () => {
+        const blocks = [
+            { id: "title", track: "C3", start: 50, end: 125, text: "3,2,1", style: { y: 0.3 } },
+            { id: "hidden", track: "C2", start: 0, end: 75, text: "hidden" },
+            { id: "image", track: "C1", imageId: "logo", start: 0, end: 50, text: "logo.png" },
+        ];
+        const selected = captionRange(blocks, [{ id: "C1" }, { id: "C2", hidden: true }, { id: "C3", locked: true }], 25, 100);
+        assert.deepEqual(selected.map(({ id, start, end }) => [id, start, end]), [["image", 0, 25], ["title", 25, 75]]);
+        assert.equal(selected[1].style.y, 0.3);
+        assert.equal(captionsToVtt(selected, 25), "WEBVTT\n\n1\n00:00:01.000 --> 00:00:03.000\n3,2,1\n");
+        assert.deepEqual(mixedMarqueeRows(53, 95, 3, 2), { minCaptionRow: 1, maxCaptionRow: 1, minRow: 0, maxRow: -1 });
+    });
     test("imports and exports subtitle tracks with frame timing", () => {
         const parsed = parseCaptionFile("1\n00:00:01,000 --> 00:00:03,500\nHello\nworld", 25);
         assert.equal(parsed.length, 1);
@@ -49,8 +155,9 @@ describe("clip playback effects", () => {
         near(Array.from(baked!.data.slice(32 * 3, 33 * 3)), [0.5, 0, 0.5]);
     });
     test("selects clips and captions crossed by one marquee", () => {
-        const range = mixedMarqueeRows(10, 130, true, 3);
-        assert.equal(range.hitsCaptions, true);
+        const range = mixedMarqueeRows(10, 130, 1, 3);
+        assert.equal(range.minCaptionRow, 0);
+        assert.equal(range.maxCaptionRow, 0);
         assert.equal(range.minRow, 0);
         assert.equal(range.maxRow, 1);
         const captions = [

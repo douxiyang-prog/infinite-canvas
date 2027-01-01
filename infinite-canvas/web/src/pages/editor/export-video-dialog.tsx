@@ -4,11 +4,12 @@ import { FolderOutput } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { createPublicFileUrl } from "@/services/api/files";
-import { exportTimelineVideo, selectAgentDirectory, type TimelineExportClip } from "@/services/api/media-cache";
+import { exportTimelineVideo, selectAgentDirectory, type TimelineExportClip, type TimelineExportCaptions } from "@/services/api/media-cache";
 
+import { captionImageTransform, captionRange, visibleCaptions } from "./captions";
 import { exportColorGrade } from "./color-grade";
 import { ratioFor, resolutionOptions, sequenceResolution, type SequenceResolution } from "./sequence-format";
-import { isAudioTrackId, type CaptionBlock, type CaptionStyle, type ReviewItem, type TimelineClip } from "./types";
+import { isAudioTrackId, type CaptionBlock, type CaptionTrack, type ReviewItem, type TimelineClip } from "./types";
 
 const TRACK_ORDER: Record<string, number> = { V1: 0, V2: 1, V3: 2 };
 
@@ -25,7 +26,7 @@ export function ExportVideoDialog({
     inPoint,
     outPoint,
     captions,
-    captionStyle,
+    captionTracks,
     initialResolution = "1920x1080",
 }: {
     open: boolean;
@@ -39,8 +40,8 @@ export function ExportVideoDialog({
     fps: number;
     inPoint?: number | null;
     outPoint?: number | null;
-    captions?: CaptionBlock[];
-    captionStyle?: CaptionStyle;
+    captions: CaptionBlock[];
+    captionTracks: CaptionTrack[];
     initialResolution?: SequenceResolution;
 }) {
     const { message } = App.useApp();
@@ -55,7 +56,8 @@ export function ExportVideoDialog({
     const [progress, setProgress] = useState("");
     const [error, setError] = useState("");
 
-    const totalFrames = useMemo(() => Math.max(1, ...clips.map((clip) => clip.start + clip.duration)), [clips]);
+    const visible = useMemo(() => visibleCaptions(captions, captionTracks), [captions, captionTracks]);
+    const totalFrames = Math.max(1, ...clips.map((clip) => clip.start + clip.duration), ...visible.map((block) => block.end));
     const totalSeconds = totalFrames / fps;
 
     useEffect(() => {
@@ -82,9 +84,7 @@ export function ExportVideoDialog({
         setError("");
         setProgress(t("editor.exportVideo.selectFolder"));
         try {
-            const folderId = await selectAgentDirectory("export");
-            if (!folderId) return;
-            setProgress(t("editor.exportVideo.preparing"));
+            const blocks = captionRange(captions, captionTracks, rangeStart * fps, rangeEnd * fps);
             const itemById = new Map(items.map((item) => [item.id, item]));
             const selected = clips
                 .filter((clip) => {
@@ -93,7 +93,21 @@ export function ExportVideoDialog({
                     return (soloTracks.length === 0 || soloTracks.includes(clip.track)) && !mutedTracks.includes(clip.track);
                 })
                 .sort((a, b) => (TRACK_ORDER[a.track] ?? 10) - (TRACK_ORDER[b.track] ?? 10) || a.start - b.start);
+            const hasImage = selected.some((clip) => itemById.get(clip.itemId)?.importKind === "image");
+            const folderId = await selectAgentDirectory("export", blocks.length > 0 || hasImage);
+            if (!folderId) return;
+            setProgress(t("editor.exportVideo.preparing"));
             const publicUrls = new Map<string, string>();
+            const resolveSource = async (item: ReviewItem) => {
+                if (item.sourcePath) return { source: item.sourcePath };
+                const storageKey = item.importKind === "image" ? item.storageKey || item.proxyStorageKey : item.proxyStorageKey || item.storageKey;
+                if (storageKey) {
+                    const url = publicUrls.get(storageKey) || await createPublicFileUrl(storageKey);
+                    publicUrls.set(storageKey, url);
+                    return { url };
+                }
+                if (item.url && /^https?:\/\//i.test(item.url)) return { url: item.url };
+            };
             const exportClips: TimelineExportClip[] = [];
             for (const clip of selected) {
                 const clipStart = clip.start / fps;
@@ -103,27 +117,10 @@ export function ExportVideoDialog({
                 if (overlapEnd <= overlapStart) continue;
                 const item = itemById.get(clip.itemId);
                 if (!item || item.kind !== "file") continue;
-                let source: string | undefined;
-                let url: string | undefined;
-                if (item.sourcePath) {
-                    source = item.sourcePath;
-                } else {
-                    const storageKey = item.proxyStorageKey || item.storageKey;
-                    if (storageKey) {
-                        let signed = publicUrls.get(storageKey);
-                        if (!signed) {
-                            signed = await createPublicFileUrl(storageKey);
-                            publicUrls.set(storageKey, signed);
-                        }
-                        url = signed;
-                    } else if (item.url && /^https?:\/\//i.test(item.url)) {
-                        url = item.url;
-                    }
-                }
-                if (!source && !url) continue;
+                const media = await resolveSource(item);
+                if (!media) continue;
                 exportClips.push({
-                    source,
-                    url,
+                    ...media,
                     type: item.importKind === "audio" || isAudioTrackId(clip.track) ? "audio" : item.importKind === "image" ? "image" : "video",
                     timelineStart: overlapStart - rangeStart,
                     duration: overlapEnd - overlapStart,
@@ -139,7 +136,21 @@ export function ExportVideoDialog({
                     transform: clip.transform,
                 });
             }
-            if (!exportClips.length) throw new Error(t("editor.exportVideo.noMedia"));
+            // One ASS file for each consecutive set of text blocks between image overlays.
+            const captionLayers: TimelineExportCaptions[] = [];
+            for (const block of blocks) {
+                if (block.imageId) {
+                    const item = itemById.get(block.imageId);
+                    const media = item?.importKind === "image" && await resolveSource(item);
+                    if (!media) throw new Error(t("editor.captions.missingImage"));
+                    exportClips.push({ ...media, type: "image", captionImage: true, timelineStart: block.start / fps,
+                        duration: (block.end - block.start) / fps, sourceIn: 0, transform: block.transform ?? captionImageTransform });
+                } else {
+                    if (captionLayers.at(-1)?.beforeClip !== exportClips.length) captionLayers.push({ beforeClip: exportClips.length, blocks: [] });
+                    captionLayers.at(-1)!.blocks.push({ start: block.start, end: block.end, text: block.text, style: block.style });
+                }
+            }
+            if (!exportClips.length && !captionLayers.length) throw new Error(t("editor.exportVideo.noMedia"));
             const [width, height] = sequenceResolution(ratio, resolution).split("x").map(Number);
             setProgress(t("editor.exportVideo.exporting"));
             const path = await exportTimelineVideo({
@@ -151,7 +162,7 @@ export function ExportVideoDialog({
                 duration: rangeEnd - rangeStart,
                 format,
                 name: title,
-                captions: captions?.length && captionStyle ? { blocks: captions, style: captionStyle } : undefined,
+                captionLayers,
             });
             message.success(t("editor.exportVideo.success", { path }), 6);
             onClose();
@@ -214,15 +225,15 @@ export function ExportVideoDialog({
                         />
                     </div>
                 </div>
-                <Alert type="info" showIcon message={t("editor.exportVideo.audioHint")} />
-                {error ? <Alert type="error" showIcon message={error} /> : null}
+                <Alert type="info" showIcon title={t("editor.exportVideo.audioHint")} />
+                {error ? <Alert type="error" showIcon title={error} /> : null}
                 {busy ? (
                     <div className="flex items-center gap-2 text-xs text-stone-500">
                         <Spin size="small" />
                         {progress}
                     </div>
                 ) : null}
-                <Button block type="primary" icon={<FolderOutput className="size-4" />} disabled={busy || !clips.length} onClick={() => void exportVideo()}>
+                <Button block type="primary" icon={<FolderOutput className="size-4" />} disabled={busy || (!clips.length && !visible.length)} onClick={() => void exportVideo()}>
                     {t("editor.exportVideo.start")}
                 </Button>
             </div>

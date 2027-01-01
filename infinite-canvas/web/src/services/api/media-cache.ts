@@ -90,6 +90,7 @@ export type TimelineExportClip = {
     source?: string;
     url?: string;
     type?: "video" | "image" | "audio";
+    captionImage?: boolean;
     timelineStart: number;
     duration: number;
     sourceIn: number;
@@ -103,9 +104,9 @@ export type TimelineExportClip = {
     colorGrade?: ClipColorGrade;
     transform?: ClipTransform;
 };
-export type TimelineExportCaptions = { blocks: CaptionBlock[]; style: CaptionStyle };
+export type TimelineExportCaptions = { beforeClip: number; blocks: (Pick<CaptionBlock, "start" | "end" | "text"> & { style: CaptionStyle })[] };
 
-export async function exportTimelineVideo(input: { folderId: string; clips: TimelineExportClip[]; captions?: TimelineExportCaptions; width: number; height: number; fps: number; duration: number; format: "mp4" | "mov"; name: string }) {
+export async function exportTimelineVideo(input: { folderId: string; clips: TimelineExportClip[]; captionLayers?: TimelineExportCaptions[]; width: number; height: number; fps: number; duration: number; format: "mp4" | "mov"; name: string }) {
     const { base, token } = agentConnection();
     let response: Response;
     try {
@@ -123,7 +124,7 @@ export async function exportTimelineVideo(input: { folderId: string; clips: Time
     return data.path;
 }
 
-export async function selectAgentDirectory(purpose: "project" | "export") {
+export async function selectAgentDirectory(purpose: "project" | "export", needsLayers = false) {
     const { base, token } = agentConnection();
     let response: Response;
     try {
@@ -131,11 +132,12 @@ export async function selectAgentDirectory(purpose: "project" | "export") {
     } catch {
         throw new Error(i18n.t("canvas.videoAgentOffline"));
     }
-    const data = (await response.json().catch(() => null)) as { ok?: boolean; path?: string; folderId?: string; cancelled?: boolean; error?: string } | null;
+    const data = (await response.json().catch(() => null)) as { ok?: boolean; path?: string; folderId?: string; captionLayers?: boolean; cancelled?: boolean; error?: string } | null;
     if (response.status === 404) throw new Error(i18n.t("editor.exportVideo.updateAgent"));
     if (data?.cancelled) return null;
     const selected = purpose === "export" ? data?.folderId : data?.path;
     if (!response.ok || !data?.ok || !selected) throw new Error(data?.error || i18n.t("editor.exportVideo.folderFailed"));
+    if (needsLayers && !data.captionLayers) throw new Error(i18n.t("editor.captions.update"));
     return selected;
 }
 

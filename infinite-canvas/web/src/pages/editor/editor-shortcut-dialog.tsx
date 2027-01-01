@@ -26,6 +26,16 @@ export function EditorShortcutDialog({ open, onClose }: { open: boolean; onClose
         if (!open) setRecording(null);
     }, [open]);
 
+    const assign = (id: EditorShortcutActionId, combos: string[]) => {
+        const conflict = EDITOR_SHORTCUT_DEFS.find((def) => def.id !== id && keys[def.id].some((key) => combos.some((combo) => key.toLowerCase() === combo.toLowerCase())));
+        if (conflict) {
+            message.warning(t("editor.shortcuts.conflict", { action: t(conflict.labelKey) }));
+            return;
+        }
+        setKeys(id, combos);
+        setRecording(null);
+    };
+
     useEffect(() => {
         if (!recording) return;
         const handler = (event: KeyboardEvent) => {
@@ -38,14 +48,7 @@ export function EditorShortcutDialog({ open, onClose }: { open: boolean; onClose
             }
             const combo = shortcutComboFromEvent(event);
             if (!combo) return;
-            const lower = combo.toLowerCase();
-            const conflict = EDITOR_SHORTCUT_DEFS.find((def) => def.id !== recording && keys[def.id]?.some((key) => key.toLowerCase() === lower));
-            if (conflict) {
-                message.warning(t("editor.shortcuts.conflict", { action: t(conflict.labelKey) }));
-                return;
-            }
-            setKeys(recording, [combo]);
-            setRecording(null);
+            assign(recording, [combo]);
         };
         window.addEventListener("keydown", handler, true);
         return () => window.removeEventListener("keydown", handler, true);
@@ -96,7 +99,7 @@ export function EditorShortcutDialog({ open, onClose }: { open: boolean; onClose
                                                     {editing ? t("common.cancel") : t("editor.shortcuts.edit")}
                                                 </button>
                                                 {!isDefault ? (
-                                                    <button type="button" className="rounded px-1.5 py-0.5 text-[11px] text-stone-500 hover:bg-black/5 dark:hover:bg-white/10" onClick={() => setKeys(def.id, [...def.defaultKeys])}>
+                                                    <button type="button" className="rounded px-1.5 py-0.5 text-[11px] text-stone-500 hover:bg-black/5 dark:hover:bg-white/10" onClick={() => assign(def.id, [...def.defaultKeys])}>
                                                         {t("editor.shortcuts.reset")}
                                                     </button>
                                                 ) : null}

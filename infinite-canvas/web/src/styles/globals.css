@@ -914,7 +914,8 @@
         text-align: center;
     }
 
-    .editor-track-lock-on {
+    .editor-track-lock-on,
+    .editor-track-visibility.editor-track-lock-on:hover {
         background: rgba(242, 181, 29, 0.14);
         color: var(--editor-playhead);
     }
@@ -1097,12 +1098,6 @@
         font-size: 8px;
         font-variant-numeric: tabular-nums;
         white-space: nowrap;
-    }
-
-    .editor-caption-lane {
-        min-height: 52px;
-        height: 52px;
-        background: rgba(154, 92, 9, 0.08);
     }
 
     .editor-caption-block {

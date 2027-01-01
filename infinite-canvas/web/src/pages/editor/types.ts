@@ -47,6 +47,18 @@ export type CaptionBlock = {
     end: number;
     text: string;
     clipId?: string;
+    track?: string;
+    imageId?: string;
+    transform?: ClipTransform;
+    style?: Partial<CaptionStyle>;
+};
+
+export type CaptionTrack = {
+    id: string;
+    name?: string;
+    hidden?: boolean;
+    locked?: boolean;
+    style?: CaptionStyle;
 };
 
 export type CaptionStyle = {
@@ -62,6 +74,7 @@ export type CaptionStyle = {
     x: number;
     y: number;
     revealWords: boolean;
+    opacity?: number;
 };
 
 export type VideoTrackId = "V1" | "V2" | "V3";
@@ -152,6 +165,8 @@ export type MediaGroup = {
 };
 
 export type EditorTimeline = {
+    captions?: CaptionBlock[];
+    captionTracks?: CaptionTrack[];
     id: string;
     name: string;
     clips: TimelineClip[];
